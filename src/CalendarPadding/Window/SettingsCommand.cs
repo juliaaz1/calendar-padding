@@ -1,0 +1,53 @@
+using CalendarPadding.Running;
+using CalendarPadding.Security;
+using Microsoft.Extensions.Logging;
+using NodaTime;
+
+namespace CalendarPadding.Window;
+
+internal static class SettingsCommand
+{
+    // Opens the settings window. Opened by a double-click, it logs nothing and shows a startup failure in a message box.
+    public static int Run(bool selfTest, bool openedByDoubleClick)
+    {
+        if (SettingsWindow.NoScreenMessage(OperatingSystem.IsLinux(), Environment.GetEnvironmentVariable) is { } noScreen)
+        {
+            Console.Error.WriteLine(noScreen);
+            return Constants.ExitFailed;
+        }
+        using var loggerFactory = LoggerFactory.Create(b =>
+        {
+            if (!openedByDoubleClick)
+            {
+                ConsoleLogging.AddTo(b);
+            }
+        });
+        Func<string, string?> getEnv = Environment.GetEnvironmentVariable;
+        var paths = BridgePaths.Resolve(getEnv, Environment.CurrentDirectory, Environment.ProcessPath);
+        var stores = new TokenStoreFactory(getEnv, loggerFactory.CreateLogger<TokenStoreFactory>());
+        var bridge = new SettingsBridge(
+            paths,
+            SystemClock.Instance,
+            new SignInCoordinator(
+                new WindowSignIns(stores, getEnv, paths.SettingsFile, loggerFactory),
+                TimeSpan.FromMinutes(BridgeConstants.SignInTimeoutMinutes)),
+            new ServiceControl(
+                paths, new ServiceProcess(), BackgroundStart.ForThisSystem(), (exe, args) => LaunchedProcess.From(HiddenLaunch.Launch(exe, args))),
+            new WorkCalendarBlocks(stores, getEnv, paths.SettingsFile, loggerFactory, SystemClock.Instance),
+            new GoogleClientSecretStore(stores),
+            getEnv);
+        if (!openedByDoubleClick)
+        {
+            return SettingsWindow.Run(bridge.HandleAsync, () => bridge.HasUnsavedChanges, selfTest);
+        }
+        var errors = new StringWriter();
+        Console.SetError(errors);
+        var exitCode = SettingsWindow.Run(bridge.HandleAsync, () => bridge.HasUnsavedChanges, selfTest);
+        var text = errors.ToString().Trim();
+        if (exitCode != Constants.ExitOk && text.Length > 0)
+        {
+            ConsoleWindow.ShowError(text);
+        }
+        return exitCode;
+    }
+}

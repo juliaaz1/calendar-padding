@@ -1,0 +1,26 @@
+{
+  "@odata.context": "https://graph.microsoft.com/v1.0/$metadata#users('owner')/calendarView",
+  "value": [
+    {
+      "id": "evt-2",
+      "subject": "Sample review",
+      "start": { "dateTime": "2026-12-09T18:00:00.0000000", "timeZone": "UTC" },
+      "end": { "dateTime": "2026-12-09T19:00:00.0000000", "timeZone": "UTC" },
+      "isAllDay": false,
+      "isCancelled": false,
+      "showAs": "tentative",
+      "categories": [],
+      "location": { "displayName": "Sample office" }
+    },
+    {
+      "id": "evt-3",
+      "subject": "Sample cancelled event",
+      "start": { "dateTime": "2026-12-10T18:00:00.0000000", "timeZone": "UTC" },
+      "end": { "dateTime": "2026-12-10T19:00:00.0000000", "timeZone": "UTC" },
+      "isAllDay": false,
+      "isCancelled": true,
+      "showAs": "busy",
+      "categories": []
+    }
+  ]
+}

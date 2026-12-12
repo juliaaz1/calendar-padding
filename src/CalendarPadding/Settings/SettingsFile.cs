@@ -1,0 +1,221 @@
+using System.Text;
+using CalendarPadding.Planning;
+using CalendarPadding.Security;
+using NodaTime;
+using NodaTime.TimeZones;
+using YamlDotNet.Core;
+using YamlDotNet.Core.Tokens;
+
+namespace CalendarPadding.Settings;
+
+internal sealed class SettingsOpenResult
+{
+    // Null when the file doesn't load.
+    public required SettingsDocument? Document { get; init; }
+    public required IReadOnlyList<string> Errors { get; init; }
+    public required bool HasOwnComments { get; init; }
+    // UTC ticks of the file's last write, or 0 when the file doesn't exist.
+    public required long LastWrite { get; init; }
+    public required bool Exists { get; init; }
+}
+
+internal sealed class SettingsSaveResult
+{
+    public required bool Saved { get; init; }
+    public IReadOnlyList<string> Errors { get; init; } = [];
+    public bool ChangedOnDisk { get; init; }
+    // The file's last write after saving. When nothing was saved, the last write the caller expected.
+    public required long NewLastWrite { get; init; }
+}
+
+internal static class SettingsFile
+{
+    private static readonly UTF8Encoding Utf8 = new(encoderShouldEmitUTF8Identifier: false);
+
+    public static SettingsOpenResult Open(string path)
+    {
+        var lastWrite = LastWriteOf(path);
+        if (lastWrite == 0)
+        {
+            return new SettingsOpenResult
+            {
+                Document = Defaults(), Errors = [], HasOwnComments = false, LastWrite = 0, Exists = false
+            };
+        }
+
+        string text;
+        try
+        {
+            text = SettingsLoader.ReadText(path);
+        }
+        catch (SettingsException ex)
+        {
+            return new SettingsOpenResult
+            {
+                Document = null, Errors = ex.Errors, HasOwnComments = false, LastWrite = lastWrite, Exists = true
+            };
+        }
+
+        var hasOwnComments = HasOwnComments(text);
+        try
+        {
+            SettingsLoader.Load(path, text);
+        }
+        catch (SettingsException ex)
+        {
+            return new SettingsOpenResult
+            {
+                Document = null, Errors = ex.Errors, HasOwnComments = hasOwnComments, LastWrite = lastWrite, Exists = true
+            };
+        }
+        return new SettingsOpenResult
+        {
+            Document = SettingsLoader.ReadDto(text), Errors = [], HasOwnComments = hasOwnComments, LastWrite = lastWrite, Exists = true
+        };
+    }
+
+    // Saves only when the file's last write still equals expectedLastWrite (0 when it didn't exist) and the written file loads.
+    public static SettingsSaveResult Save(string path, SettingsDocument doc, long expectedLastWrite) =>
+        Save(path, doc, expectedLastWrite, WriteAll);
+
+    internal static SettingsSaveResult Save(string path, SettingsDocument doc, long expectedLastWrite, Action<Stream, byte[]> write) =>
+        Write(path, doc, expectedLastWrite, replaceBackup: false, write);
+
+    // Writes the defaults whatever the file holds now, keeping the current file as the backup.
+    public static SettingsSaveResult StartFromDefaults(string path) =>
+        Write(path, Defaults(), expectedLastWrite: null, replaceBackup: true, WriteAll);
+
+    internal static long LastWriteOf(string path) => File.Exists(path) ? File.GetLastWriteTimeUtc(path).Ticks : 0;
+
+    // The values the loader uses for keys that are left out, with the computer's time zone.
+    internal static SettingsDocument Defaults() => new()
+    {
+        TimeZone = SystemZoneId(),
+        HorizonDays = Constants.DefaultHorizonDays,
+        PollMinutes = Constants.DefaultPollMinutes,
+        PadShowAs = [nameof(ShowAs.Busy), nameof(ShowAs.OutOfOffice)],
+        DefaultPadding = new DefaultPaddingDto
+        {
+            Before = Constants.DefaultPaddingMinutes, After = Constants.DefaultPaddingMinutes, Label = Constants.DefaultLabel
+        },
+        BlockCategory = Constants.DefaultBlockCategory,
+        NoPaddingCategory = Constants.DefaultNoPaddingCategory,
+        PadCategoryPrefix = Constants.DefaultPadCategoryPrefix,
+        MirrorSubject = Constants.DefaultMirrorSubject
+    };
+
+    // True when the text has a comment other than the writer's header on the first line. A # inside quotes is not a comment.
+    // Scanning stops at a syntax error, so comments after it are not counted.
+    internal static bool HasOwnComments(string text)
+    {
+        var firstLine = text.Split(Constants.LineFeed, Constants.FirstLineSplitParts)[0].TrimEnd(Constants.CarriageReturn);
+        var scanner = new Scanner(new StringReader(text), skipComments: false);
+        try
+        {
+            while (scanner.MoveNext())
+            {
+                if (scanner.Current is Comment comment
+                    && !(comment.Start.Line == 1 && firstLine == Constants.SettingsWriterHeader))
+                {
+                    return true;
+                }
+            }
+        }
+        catch (YamlException)
+        {
+        }
+        return false;
+    }
+
+    private static SettingsSaveResult Write(
+        string path, SettingsDocument doc, long? expectedLastWrite, bool replaceBackup, Action<Stream, byte[]> write)
+    {
+        var bytes = Utf8.GetBytes(SettingsWriter.ToYaml(doc));
+        IReadOnlyList<string> errors = [];
+        var changedOnDisk = false;
+        try
+        {
+            var saved = PrivateFiles.WriteAtomically(path, stream => write(stream, bytes), temp =>
+            {
+                errors = Check(path, temp);
+                if (errors.Count > 0)
+                {
+                    return false;
+                }
+                if (expectedLastWrite is { } expected && LastWriteOf(path) != expected)
+                {
+                    changedOnDisk = true;
+                    return false;
+                }
+                KeepMode(path, temp);
+                KeepBackup(path, replaceBackup);
+                return true;
+            });
+            return new SettingsSaveResult
+            {
+                Saved = saved,
+                Errors = errors,
+                ChangedOnDisk = changedOnDisk,
+                NewLastWrite = saved ? LastWriteOf(path) : expectedLastWrite ?? LastWriteOf(path)
+            };
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return new SettingsSaveResult
+            {
+                Saved = false,
+                Errors = [Constants.SettingsSaveFailed + ex.Message],
+                NewLastWrite = expectedLastWrite ?? LastWriteOf(path)
+            };
+        }
+    }
+
+    private static void WriteAll(Stream stream, byte[] bytes) => stream.Write(bytes);
+
+    // Loads the temp file as the service would. Errors name the settings file.
+    private static IReadOnlyList<string> Check(string path, string temp)
+    {
+        try
+        {
+            SettingsLoader.Load(path, SettingsLoader.ReadText(temp));
+            return [];
+        }
+        catch (SettingsException ex)
+        {
+            return [.. ex.Errors.Select(e => e.Replace(temp, path, StringComparison.Ordinal))];
+        }
+    }
+
+    // Gives the temp file the permissions of the file it replaces.
+    private static void KeepMode(string path, string temp)
+    {
+        if (!OperatingSystem.IsWindows() && File.Exists(path))
+        {
+            File.SetUnixFileMode(temp, File.GetUnixFileMode(path));
+        }
+    }
+
+    // Copies the current file to the backup. An existing backup is kept unless replace is true.
+    private static void KeepBackup(string path, bool replace)
+    {
+        var backup = path + Constants.SettingsBackupExtension;
+        if (!File.Exists(path) || (!replace && File.Exists(backup)))
+        {
+            return;
+        }
+        var old = File.ReadAllBytes(path);
+        PrivateFiles.WriteAtomically(backup, stream => stream.Write(old));
+    }
+
+    private static string SystemZoneId()
+    {
+        try
+        {
+            return DateTimeZoneProviders.Tzdb.GetSystemDefault().Id;
+        }
+        catch (DateTimeZoneNotFoundException)
+        {
+            return Constants.UtcTimeZoneId;
+        }
+    }
+}

@@ -1,0 +1,178 @@
+using System.Globalization;
+using System.Net;
+using System.Net.Http.Headers;
+using System.Text;
+using System.Xml;
+using System.Xml.Linq;
+using CalendarPadding.Planning;
+using Microsoft.Extensions.Logging;
+using NodaTime;
+using NodaTime.Text;
+
+namespace CalendarPadding.Calendars.CalDav;
+
+public sealed class CalDavReader(
+    string key,
+    HttpClient http,
+    Uri calendarUrl,
+    string username,
+    string password,
+    DateTimeZone zone,
+    ILogger<CalDavReader> logger,
+    string? ownerEmail = null) : ICalendarReader
+{
+    private static readonly XNamespace Dav = Constants.DavNamespace;
+    private static readonly XNamespace CalDav = Constants.CalDavNamespace;
+    private static readonly InstantPattern UtcPattern = InstantPattern.CreateWithInvariantCulture(Constants.CalDavUtcFormat);
+
+    private readonly ILogger<CalDavReader> _logger = logger;
+    private bool _warnedNoItems;
+
+    public string Key { get; } = key;
+
+    public async Task<CalendarRead> ReadAsync(Interval window, CancellationToken ct)
+    {
+        using var request = new HttpRequestMessage(new HttpMethod(Constants.CalDavReportMethod), calendarUrl);
+        request.Headers.Add(Constants.CalDavDepthHeader, Constants.CalDavDepthValue);
+        request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue(Constants.CalDavContentType));
+        var credentials = Convert.ToBase64String(Encoding.UTF8.GetBytes(username + Constants.BasicCredentialSeparator + password));
+        request.Headers.Authorization = new AuthenticationHeaderValue(Constants.BasicScheme, credentials);
+        request.Content = new StringContent(BuildQuery(window), Encoding.UTF8, Constants.CalDavContentType);
+
+        using var response = await http.SendAsync(request, ct);
+        if (response.StatusCode != HttpStatusCode.MultiStatus)
+        {
+            throw new HttpRequestException(
+                $"The CalDAV server answered {(int)response.StatusCode} instead of 207.",
+                null,
+                response.StatusCode);
+        }
+        var body = await ReadLimits.ReadBodyAsync(response.Content, Constants.MaxCalendarResponseBytes, ct);
+
+        var document = ParseMultistatus(body);
+        CheckResponseStatuses(document);
+        if (!document.Root!.Elements(Dav + "response").Any() && !_warnedNoItems)
+        {
+            _warnedNoItems = true;
+            _logger.LogWarning(
+                "CalDAV calendar {Key} returned no items. The URL may not point at a calendar collection.",
+                Key);
+        }
+        var events = new List<CalendarEvent>();
+        var failedObjects = 0;
+        var mappedObjects = 0;
+        var complete = true;
+        var lastFailure = string.Empty;
+        foreach (var data in CalendarData(document))
+        {
+            try
+            {
+                var read = Ics.IcsEventMapper.Map(data, Key, window, zone, _logger, ownerEmail);
+                events.AddRange(read.Events);
+                complete &= read.Complete;
+                mappedObjects++;
+            }
+            catch (Exception ex) when (ex is not (OperationCanceledException or PaddingConfigurationException))
+            {
+                failedObjects++;
+                lastFailure = ex.GetType().Name;
+            }
+            if (events.Count > Constants.MaxOccurrencesPerRead)
+            {
+                throw ReadLimits.TooManyEvents();
+            }
+        }
+
+        if (failedObjects > 0 && mappedObjects == 0)
+        {
+            throw new InvalidDataException($"None of the {failedObjects} CalDAV objects could be read ({lastFailure}).");
+        }
+        if (failedObjects > 0)
+        {
+            _logger.LogWarning(
+                "Skipped {Failed} unreadable objects from CalDAV calendar {Key}, last error {ErrorType}",
+                failedObjects,
+                Key,
+                lastFailure);
+        }
+        var missingObjects = MissingCalendarData(document);
+        if (missingObjects > 0)
+        {
+            _logger.LogWarning(
+                "Skipped {Missing} CalDAV items without calendar data from calendar {Key}",
+                missingObjects,
+                Key);
+        }
+
+        _logger.LogInformation("Read {Count} events from CalDAV calendar {Key}", events.Count, Key);
+        return new CalendarRead(events, complete && failedObjects == 0 && missingObjects == 0);
+    }
+
+    private static XDocument ParseMultistatus(string body)
+    {
+        var settings = new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null };
+        using var reader = XmlReader.Create(new StringReader(body), settings);
+        var document = XDocument.Load(reader);
+        if (document.Root?.Name != Dav + "multistatus")
+        {
+            throw new InvalidDataException("The CalDAV response is not a multistatus document.");
+        }
+        return document;
+    }
+
+    private static void CheckResponseStatuses(XDocument document)
+    {
+        foreach (var response in document.Root!.Elements(Dav + "response"))
+        {
+            var code = StatusCode((string?)response.Element(Dav + "status"));
+            if (code == HttpStatusCode.InsufficientStorage
+                || (code is not null && code != HttpStatusCode.OK && !response.Elements(Dav + "propstat").Any()))
+            {
+                throw new InvalidDataException($"The CalDAV server answered {(int)code} for part of the calendar.");
+            }
+        }
+    }
+
+    private static string BuildQuery(Interval window)
+    {
+        var start = UtcPattern.Format(window.Start);
+        var end = UtcPattern.Format(window.End);
+        var query = new XElement(CalDav + "calendar-query",
+            new XAttribute(XNamespace.Xmlns + "C", CalDav.NamespaceName),
+            new XAttribute(XNamespace.Xmlns + "D", Dav.NamespaceName),
+            new XElement(Dav + "prop", new XElement(CalDav + "calendar-data")),
+            new XElement(CalDav + "filter",
+                new XElement(CalDav + "comp-filter",
+                    new XAttribute("name", Constants.VCalendarComponent),
+                    new XElement(CalDav + "comp-filter",
+                        new XAttribute("name", Constants.VEventComponent),
+                        new XElement(CalDav + "time-range",
+                            new XAttribute("start", start),
+                            new XAttribute("end", end))))));
+        return query.ToString(SaveOptions.DisableFormatting);
+    }
+
+    private static IEnumerable<string> CalendarData(XDocument document) =>
+        document.Descendants(Dav + "propstat")
+            .Where(p => IsOk((string?)p.Element(Dav + "status")))
+            .SelectMany(p => p.Descendants(CalDav + "calendar-data"))
+            .Select(d => d.Value)
+            .Where(v => !string.IsNullOrWhiteSpace(v));
+
+    private static int MissingCalendarData(XDocument document) =>
+        document.Descendants(Dav + "propstat")
+            .SelectMany(p => p.Descendants(CalDav + "calendar-data")
+                .Select(d => IsOk((string?)p.Element(Dav + "status")) && !string.IsNullOrWhiteSpace(d.Value)))
+            .Count(read => !read);
+
+    private static bool IsOk(string? status) => StatusCode(status) == HttpStatusCode.OK;
+
+    private static HttpStatusCode? StatusCode(string? status) =>
+        int.TryParse(
+            status?.Split(' ', StringSplitOptions.RemoveEmptyEntries).Skip(1).FirstOrDefault(),
+            NumberStyles.None,
+            CultureInfo.InvariantCulture,
+            out var code)
+            ? (HttpStatusCode)code
+            : null;
+}

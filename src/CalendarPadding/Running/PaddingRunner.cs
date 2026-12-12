@@ -1,0 +1,410 @@
+using CalendarPadding.Calendars;
+using CalendarPadding.Planning;
+using CalendarPadding.Reconcile;
+using CalendarPadding.Settings;
+using Microsoft.Extensions.Logging;
+using NodaTime;
+using NodaTime.Text;
+
+namespace CalendarPadding.Running;
+
+// CalendarErrors says why each calendar whose read failed failed, or is null when none failed.
+public sealed record RunResult(
+    int Created, int Updated, int Deleted, bool Skipped, string? SkipReason, IReadOnlyList<CalendarError>? CalendarErrors = null)
+{
+    // True when remove-all read the work calendar incompletely.
+    public bool SomeMayRemain { get; init; }
+}
+
+public sealed class PaddingRunner(
+    IWorkCalendar work,
+    IReadOnlyList<ICalendarReader> extras,
+    PaddingSettings settings,
+    IClock clock,
+    ILogger<PaddingRunner> logger,
+    TextWriter output) : IServiceRunner
+{
+    private static readonly Duration ReadMargin = Duration.FromDays(1);
+    private static readonly Duration RemoveAllPast = Duration.FromDays(400);
+    private static readonly Duration RemoveAllFuture = Duration.FromDays(730);
+
+    private readonly ILogger<PaddingRunner> _logger = logger;
+    private readonly LocalDateTimePattern _linePattern = LocalDateTimePattern.CreateWithInvariantCulture(Constants.DryRunDateTimeFormat);
+    private readonly LocalTimePattern _timePattern = LocalTimePattern.CreateWithInvariantCulture(Constants.DryRunTimeFormat);
+    private readonly Dictionary<string, int> _incompleteReadsInARow = new(StringComparer.Ordinal);
+    private readonly KeepFreeNoRoomLog _keepFreeNoRoomLog = new();
+
+    private IReadOnlySet<BlockTag> _createdLastPoll = new HashSet<BlockTag>();
+    private IReadOnlySet<BlockTag> _recreatedLastPoll = new HashSet<BlockTag>();
+    private int _blocksSeenLastPoll;
+
+    // The reason of the last tag-lookup problem logged, or null after a lookup that worked.
+    private string? _lookupProblem;
+
+    public Task<RunResult> RunPollAsync(CancellationToken ct) => RunAsync(false, true, ct);
+
+    public Task<RunResult> RunOnceAsync(bool dryRun, CancellationToken ct) => RunAsync(dryRun, false, ct);
+
+    private async Task<RunResult> RunAsync(bool dryRun, bool checkRepeats, CancellationToken ct)
+    {
+        var now = clock.GetCurrentInstant();
+        var horizon = Duration.FromDays(settings.HorizonDays);
+        var startOfToday = settings.Zone.AtStartOfDay(now.InZone(settings.Zone).Date).ToInstant();
+        var window = new Interval(Instant.Min(now - ReadMargin, startOfToday), now + horizon + ReadMargin);
+        var scope = new Interval(now, now + horizon);
+
+        var readers = new List<ICalendarReader>(extras.Count + 1) { work };
+        readers.AddRange(extras);
+        var reads = readers.Select(r => ReadOneAsync(r, window, ct)).ToList();
+        var results = await Task.WhenAll(reads);
+        var failed = results.FirstOrDefault(r => r.Events is null);
+        if (failed is not null)
+        {
+            return Skip(
+                string.Format(Constants.ReadingCalendarFailedFormat, failed.Key),
+                results.Where(r => r.Failure is not null).Select(r => CalendarError.For(r.Key, r.Failure!)).ToList());
+        }
+
+        var workRead = results.First(r => r.Key == work.Key);
+        if (!workRead.Complete)
+        {
+            return Skip($"Calendar '{work.Key}' was not read completely");
+        }
+
+        var workEvents = workRead.Events!;
+        CheckBlocksKeepTheirTag(workEvents);
+        var existing = ExistingBlocks(workEvents);
+        var blocksBySpan = existing.ToLookup(b => new Span(b.Start, b.End));
+        var all = new List<CalendarEvent>(workEvents);
+        foreach (var extra in results.Where(r => r.Key != work.Key))
+        {
+            CheckNotSelfFeed(extra.Key, extra.Events!, blocksBySpan);
+            all.AddRange(extra.Events!.Where(e => !IsCopyOfBlock(extra.Key, e, blocksBySpan)));
+        }
+        var planned = BlockPlanner.Plan(all, settings, window, now, _keepFreeNoRoomLog, _logger);
+        var diff = Reconciler.Diff(planned, existing, scope, startOfToday, SourceGone(results));
+        var plan = KeepBlocksOfIncompleteReads(diff, existing, results);
+        HashSet<BlockTag> repeats = checkRepeats ? CheckRepeats(plan, existing.Count) : [];
+        var plannedOutside = Reconciler.PlannedOutside(planned, scope);
+        var found = await FindBlocksToMoveAsync(plan, existing, plannedOutside, now, ct);
+        var creates = plan.Create.Count;
+        plan = Reconciler.MoveInstead(plan, Reconciler.MovableOutside(existing, scope).Concat(found).ToList(), plannedOutside);
+        if (plan.Create.Count < creates)
+        {
+            _logger.LogInformation(Constants.BlocksMovedMessage, creates - plan.Create.Count);
+        }
+
+        if (dryRun)
+        {
+            var byId = existing.Concat(found).ToDictionary(e => e.EventId);
+            foreach (var id in plan.Delete)
+            {
+                WriteLine("delete", byId[id].Subject, byId[id].Start, byId[id].End);
+            }
+            foreach (var u in plan.Update)
+            {
+                WriteLine("update", u.Block.Subject, u.Block.Start, u.Block.End);
+            }
+            foreach (var c in plan.Create)
+            {
+                WriteLine("create", c.Subject, c.Start, c.End);
+            }
+        }
+        else
+        {
+            foreach (var id in plan.Delete)
+            {
+                await work.DeleteBlockAsync(id, ct);
+            }
+            foreach (var u in plan.Update)
+            {
+                await work.UpdateBlockAsync(u.EventId, u.Block, ct);
+            }
+            var created = new HashSet<BlockTag>();
+            var completed = false;
+            try
+            {
+                foreach (var c in plan.Create)
+                {
+                    await work.CreateBlockAsync(c, ct);
+                    created.Add(c.Tag);
+                }
+                completed = true;
+            }
+            finally
+            {
+                if (checkRepeats)
+                {
+                    RememberPoll(created, repeats, existing.Count, completed);
+                }
+            }
+        }
+
+        var result = new RunResult(plan.Create.Count, plan.Update.Count, plan.Delete.Count, false, null);
+        _logger.LogInformation(
+            "Run finished: {Created} created, {Updated} updated, {Deleted} deleted, dry run {DryRun}",
+            result.Created, result.Updated, result.Deleted, dryRun);
+        return result;
+    }
+
+    public async Task<RunResult> RemoveAllAsync(bool dryRun, CancellationToken ct)
+    {
+        var now = clock.GetCurrentInstant();
+        var window = new Interval(now - RemoveAllPast, now + RemoveAllFuture);
+        var read = await work.ReadAsync(window, ct);
+        var blocks = ExistingBlocks(read.Events);
+
+        foreach (var block in blocks)
+        {
+            if (dryRun)
+            {
+                WriteLine("delete", block.Subject, block.Start, block.End);
+            }
+            else
+            {
+                await work.DeleteBlockAsync(block.EventId, ct);
+            }
+        }
+
+        if (!read.Complete)
+        {
+            _logger.LogWarning(Constants.RemoveAllIncompleteLog);
+        }
+        _logger.LogInformation("Remove-all finished: {Deleted} deleted, dry run {DryRun}", blocks.Count, dryRun);
+        return new RunResult(0, 0, blocks.Count, false, null) { SomeMayRemain = !read.Complete };
+    }
+
+    private sealed record ReadResult(string Key, IReadOnlyList<CalendarEvent>? Events, bool Complete, Exception? Failure = null, bool Fresh = true);
+
+    private async Task<ReadResult> ReadOneAsync(ICalendarReader reader, Interval window, CancellationToken ct)
+    {
+        try
+        {
+            var read = await reader.ReadAsync(window, ct);
+            return new ReadResult(reader.Key, read.Events, read.Complete, Fresh: read.Fresh);
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            _logger.LogWarning(Constants.ReadingCalendarFailedLog, reader.Key, ErrorText.Describe(ex));
+            return new ReadResult(reader.Key, null, false, ex);
+        }
+    }
+
+    // True for a tag whose source calendar was read completely and no longer has its source event.
+    private static Func<BlockTag, bool> SourceGone(IReadOnlyList<ReadResult> results)
+    {
+        var sources = results
+            .Where(r => r.Complete && r.Events is not null)
+            .ToDictionary(
+                r => r.Key,
+                r => r.Events!.Select(e => BlockTag.HashSourceId(e.Id)).ToHashSet(StringComparer.Ordinal),
+                StringComparer.Ordinal);
+        return tag => sources.TryGetValue(tag.SourceCalendarKey, out var ids) && !ids.Contains(tag.SourceIdHash);
+    }
+
+    // The blocks, other than existing, that have the tag of a before, after or mirror block to create and overlap the
+    // remove-all window. Tags in plannedOutside are not looked up. Up to TagLookupLimit tags are looked up one by one; more
+    // read the whole window once. A tag whose lookup was not read completely gives no blocks, and a lookup that fails gives
+    // none at all. Each problem is logged once until a lookup works again.
+    private async Task<List<ExistingBlock>> FindBlocksToMoveAsync(
+        ReconcilePlan plan, IReadOnlyList<ExistingBlock> existing, IReadOnlySet<BlockTag> plannedOutside, Instant now, CancellationToken ct)
+    {
+        var tags = plan.Create.Select(c => c.Tag).Where(t => Reconciler.Movable(t) && !plannedOutside.Contains(t)).Distinct().ToList();
+        if (tags.Count == 0)
+        {
+            return [];
+        }
+        var known = existing.Select(e => e.EventId).ToHashSet(StringComparer.Ordinal);
+        var lookIn = new Interval(now - RemoveAllPast, now + RemoveAllFuture);
+        var found = new List<ExistingBlock>();
+        var complete = true;
+        try
+        {
+            if (tags.Count > Constants.TagLookupLimit)
+            {
+                var read = await work.ReadAsync(lookIn, ct);
+                complete = read.Complete;
+                var wanted = tags.ToHashSet();
+                if (complete)
+                {
+                    found.AddRange(ExistingBlocks(read.Events).Where(b => wanted.Contains(b.Tag) && known.Add(b.EventId)));
+                }
+            }
+            else
+            {
+                foreach (var tag in tags)
+                {
+                    var read = await work.FindBlocksAsync(tag, lookIn, ct);
+                    if (!read.Complete)
+                    {
+                        complete = false;
+                        continue;
+                    }
+                    found.AddRange(ExistingBlocks(read.Events).Where(b => b.Tag == tag && known.Add(b.EventId)));
+                }
+            }
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            var reason = ErrorText.Describe(ex);
+            if (_lookupProblem != reason)
+            {
+                _lookupProblem = reason;
+                _logger.LogWarning(Constants.BlockLookupFailedMessage, reason);
+            }
+            return [];
+        }
+        if (complete)
+        {
+            _lookupProblem = null;
+        }
+        else if (_lookupProblem != Constants.BlockLookupIncompleteMessage)
+        {
+            _lookupProblem = Constants.BlockLookupIncompleteMessage;
+            _logger.LogWarning(Constants.BlockLookupIncompleteMessage);
+        }
+        return found;
+    }
+
+    private ReconcilePlan KeepBlocksOfIncompleteReads(
+        ReconcilePlan plan, IReadOnlyList<ExistingBlock> existing, IReadOnlyList<ReadResult> results)
+    {
+        foreach (var result in results)
+        {
+            if (result.Complete)
+            {
+                _incompleteReadsInARow.Remove(result.Key);
+            }
+            else if (result.Fresh)
+            {
+                _incompleteReadsInARow[result.Key] = _incompleteReadsInARow.GetValueOrDefault(result.Key) + 1;
+            }
+        }
+        var incomplete = results.Where(r => !r.Complete).Select(r => r.Key).ToHashSet(StringComparer.Ordinal);
+        if (incomplete.Count == 0)
+        {
+            return plan;
+        }
+        foreach (var key in incomplete)
+        {
+            var inARow = _incompleteReadsInARow.GetValueOrDefault(key);
+            if (inARow >= Constants.IncompleteReadErrorPolls)
+            {
+                _logger.LogError(
+                    "Calendar {Calendar} was not read completely for {Reads} reads in a row, so its blocks are not being removed",
+                    key,
+                    inARow);
+            }
+            else
+            {
+                _logger.LogWarning("Calendar {Calendar} was not read completely, so its existing blocks are kept", key);
+            }
+        }
+        var tagById = existing.ToDictionary(b => b.EventId, b => b.Tag, StringComparer.Ordinal);
+        return plan with
+        {
+            Update = plan.Update.Where(u => !DependsOnEveryCalendar(tagById[u.EventId])).ToList(),
+            Delete = plan.Delete
+                .Where(id => !incomplete.Contains(tagById[id].SourceCalendarKey) && !DependsOnEveryCalendar(tagById[id]))
+                .ToList()
+        };
+    }
+
+    private static bool DependsOnEveryCalendar(BlockTag tag) => tag.Side is BlockSide.DayFull or BlockSide.KeepFree;
+
+    private HashSet<BlockTag> CheckRepeats(ReconcilePlan plan, int blocksSeen)
+    {
+        var collapsed = _blocksSeenLastPoll >= Constants.ReadBackCollapseMinBlocks
+            && blocksSeen == 0
+            && plan.Create.Count >= Constants.ReadBackCollapseMinBlocks;
+        if (collapsed || plan.Create.Any(c => _recreatedLastPoll.Contains(c.Tag)))
+        {
+            throw new PaddingConfigurationException(
+                "Blocks created on the last run were not found again; stopping to avoid duplicates.");
+        }
+        var repeats = plan.Create.Select(c => c.Tag).Where(_createdLastPoll.Contains).ToHashSet();
+        if (repeats.Count > 0)
+        {
+            _logger.LogWarning(
+                "Creating {Count} blocks again that the last run created but did not find on this run",
+                repeats.Count);
+        }
+        return repeats;
+    }
+
+    private void RememberPoll(HashSet<BlockTag> created, HashSet<BlockTag> repeats, int blocksSeen, bool completed)
+    {
+        var recreated = created.Where(repeats.Contains).ToHashSet();
+        if (completed)
+        {
+            _createdLastPoll = created;
+            _recreatedLastPoll = recreated;
+            _blocksSeenLastPoll = blocksSeen;
+            return;
+        }
+        _createdLastPoll = _createdLastPoll.Union(created).ToHashSet();
+        _recreatedLastPoll = _recreatedLastPoll.Union(recreated).ToHashSet();
+    }
+
+    private void CheckBlocksKeepTheirTag(IReadOnlyList<CalendarEvent> workEvents)
+    {
+        var untagged = workEvents
+            .Where(e => BlockPlanner.IsUntaggedBlock(e, settings))
+            .Select(e => e.Id)
+            .Distinct(StringComparer.Ordinal)
+            .Count();
+        if (untagged >= Constants.ReadBackCollapseMinBlocks)
+        {
+            throw new PaddingConfigurationException(
+                "Blocks were found on the work calendar without their tag; stopping to avoid duplicates.");
+        }
+    }
+
+    private sealed record Span(Instant Start, Instant End);
+
+    private static void CheckNotSelfFeed(
+        string key, IReadOnlyList<CalendarEvent> events, ILookup<Span, ExistingBlock> blocksBySpan)
+    {
+        var matches = events
+            .GroupBy(e => e.Id, StringComparer.Ordinal)
+            .Select(g => g.First())
+            .Count(e => IsCopyOfBlock(key, e, blocksBySpan));
+        if (matches >= Constants.SelfFeedMatchLimit)
+        {
+            throw new PaddingConfigurationException(
+                $"Calendar '{key}' seems to contain this work calendar's own blocks. Remove it from extraCalendars.");
+        }
+    }
+
+    private static bool IsCopyOfBlock(string key, CalendarEvent e, ILookup<Span, ExistingBlock> blocksBySpan) =>
+        blocksBySpan[new Span(e.Start, e.End)].Any(b => LooksLikeCopy(key, e, b));
+
+    private static bool LooksLikeCopy(string key, CalendarEvent e, ExistingBlock block) =>
+        block.Tag != BlockTag.For(key, e.Id, BlockSide.Mirror)
+        && (block.Tag.Side is BlockSide.Before or BlockSide.After or BlockSide.DayFull
+            || string.Equals(e.Title, block.Subject, StringComparison.Ordinal));
+
+    private RunResult Skip(string reason, IReadOnlyList<CalendarError>? calendarErrors = null)
+    {
+        _logger.LogWarning("Run skipped: {Reason}", reason);
+        return new RunResult(0, 0, 0, true, reason, calendarErrors);
+    }
+
+    private static List<ExistingBlock> ExistingBlocks(IReadOnlyList<CalendarEvent> events) =>
+        events
+            .Where(e => e.Tag is not null)
+            .GroupBy(e => e.Id, StringComparer.Ordinal)
+            .Select(g => g.First())
+            .Select(e => new ExistingBlock(e.Id, e.Tag!, e.Start, e.End, e.Title ?? string.Empty, e.ShowAs))
+            .ToList();
+
+    private void WriteLine(string action, string subject, Instant start, Instant end)
+    {
+        var localStart = start.InZone(settings.Zone).LocalDateTime;
+        var localEnd = end.InZone(settings.Zone).LocalDateTime;
+        var endText = localEnd.Date == localStart.Date
+            ? _timePattern.Format(localEnd.TimeOfDay)
+            : _linePattern.Format(localEnd);
+        output.WriteLine($"{action} {subject} {_linePattern.Format(localStart)} to {endText}");
+    }
+}

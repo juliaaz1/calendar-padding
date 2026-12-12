@@ -1,0 +1,106 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v[0-9]*"
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          - rid: win-x64
+            os: windows-latest
+          - rid: linux-x64
+            os: ubuntu-latest
+          - rid: osx-arm64
+            os: macos-latest
+    runs-on: ${{ matrix.os }}
+    env:
+      RID: ${{ matrix.rid }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: "10.0.x"
+
+      - name: Test
+        run: dotnet test -c Release
+
+      - name: Publish
+        shell: bash
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          dotnet publish src/CalendarPadding -c Release -r "$RID" --self-contained \
+            -p:PublishSingleFile=true -p:DebugType=none -p:Version="$version" \
+            -o out/calendar-padding
+          cp settings.example.yaml LICENSE THIRD-PARTY-NOTICES.md out/calendar-padding/
+          dotnet publish src/CalendarPadding -c Release -r "$RID" --self-contained false \
+            -p:PublishSingleFile=true -p:PublishTrimmed=false -p:EnableCompressionInSingleFile=false -p:DebugType=none -p:Version="$version" \
+            -o out/calendar-padding-dotnet
+          cp settings.example.yaml LICENSE THIRD-PARTY-NOTICES.md out/calendar-padding-dotnet/
+
+      - name: Package (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Compress-Archive -Path out/calendar-padding -DestinationPath "dist/calendar-padding-${env:GITHUB_REF_NAME}-${env:RID}.zip"
+          Compress-Archive -Path out/calendar-padding-dotnet -DestinationPath "dist/calendar-padding-${env:GITHUB_REF_NAME}-${env:RID}-needs-dotnet10.zip"
+
+      - name: Package (macOS and Linux)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          mkdir -p dist
+          COPYFILE_DISABLE=1 tar -czf "dist/calendar-padding-${GITHUB_REF_NAME}-${RID}.tar.gz" -C out calendar-padding
+          COPYFILE_DISABLE=1 tar -czf "dist/calendar-padding-${GITHUB_REF_NAME}-${RID}-needs-dotnet10.tar.gz" -C out calendar-padding-dotnet
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ matrix.rid }}
+          path: dist/*
+          if-no-files-found: error
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Write checksums
+        working-directory: dist
+        run: sha256sum calendar-padding-* > SHA256SUMS.txt
+
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: dist/calendar-padding-*
+
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          prerelease=""
+          if [[ "$GITHUB_REF_NAME" == *-* ]]; then prerelease="--prerelease"; fi
+          gh release create "$GITHUB_REF_NAME" dist/* $prerelease \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "$GITHUB_REF_NAME" \
+            --generate-notes

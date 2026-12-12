@@ -1,0 +1,34 @@
+{
+  "kind": "calendar#events",
+  "items": [
+    {
+      "id": "g-timed",
+      "summary": "Sample dentist",
+      "location": "Sample Clinic",
+      "status": "confirmed",
+      "start": { "dateTime": "2026-12-09T09:00:00-06:00" },
+      "end": { "dateTime": "2026-12-09T10:00:00-06:00" }
+    },
+    {
+      "id": "g-allday",
+      "summary": "Sample trip",
+      "status": "confirmed",
+      "start": { "date": "2026-12-10" },
+      "end": { "date": "2026-12-11" }
+    },
+    {
+      "id": "g-free",
+      "summary": "Sample reminder",
+      "status": "confirmed",
+      "transparency": "transparent",
+      "start": { "dateTime": "2026-12-09T15:00:00Z" },
+      "end": { "dateTime": "2026-12-09T15:30:00Z" }
+    },
+    {
+      "id": "g-cancelled",
+      "status": "cancelled",
+      "start": { "dateTime": "2026-12-09T12:00:00Z" },
+      "end": { "dateTime": "2026-12-09T13:00:00Z" }
+    }
+  ]
+}

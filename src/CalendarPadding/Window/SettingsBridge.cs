@@ -1,0 +1,656 @@
+using System.Globalization;
+using System.Text.Json;
+using CalendarPadding.Running;
+using CalendarPadding.Security;
+using CalendarPadding.Settings;
+using NodaTime;
+using NodaTime.Text;
+
+namespace CalendarPadding.Window;
+
+// Answers the settings page's messages. Each request is JSON {id, type, ...}; each reply is {id, ok, error?, ...}.
+// processEnv reads this computer's environment variables. startWait is how long start waits to see the service run.
+internal sealed class SettingsBridge(
+    BridgePaths paths,
+    IClock clock,
+    SignInCoordinator signIns,
+    IServiceControl service,
+    IBlockOperations blocks,
+    GoogleClientSecretStore googleSecret,
+    Func<string, string?> processEnv,
+    TimeSpan? startWait = null)
+{
+    private static readonly InstantPattern StatusTime = InstantPattern.CreateWithInvariantCulture(Constants.StatusTimeFormat);
+    private readonly TimeSpan _startWait = startWait ?? TimeSpan.FromMilliseconds(BridgeConstants.StartWaitMilliseconds);
+    private readonly Lock _gate = new();
+    private bool _removing;
+    private volatile bool _dirty;
+
+    // True while the page reports changes that are not saved.
+    public bool HasUnsavedChanges => _dirty;
+
+    public async Task<string> HandleAsync(string requestJson, CancellationToken ct)
+    {
+        BridgeRequest? request;
+        try
+        {
+            request = JsonSerializer.Deserialize(requestJson, BridgeJsonContext.Default.BridgeRequest);
+        }
+        catch (JsonException)
+        {
+            request = null;
+        }
+        var reply = request is null
+            ? Failed(BridgeConstants.BadRequest)
+            : await AnswerAsync(request, ct);
+        reply.Id = request?.Id;
+        return JsonSerializer.Serialize(reply, BridgeJsonContext.Default.BridgeReply);
+    }
+
+    private async Task<BridgeReply> AnswerAsync(BridgeRequest request, CancellationToken ct)
+    {
+        try
+        {
+            return request.Type switch
+            {
+                BridgeConstants.TypeReady => new BridgeReply { Ok = true, Type = BridgeConstants.ReplyHello },
+                BridgeConstants.TypeDone => new BridgeReply { Ok = true },
+                BridgeConstants.TypeOpen => Open(),
+                BridgeConstants.TypeValidate => Validate(request),
+                BridgeConstants.TypeSave => Save(request),
+                BridgeConstants.TypeStartFromDefaults => StartFromDefaults(),
+                BridgeConstants.TypeStatus => Status(),
+                BridgeConstants.TypeSignIn => await SignInAsync(request, ct),
+                BridgeConstants.TypeCancelSignIn => new BridgeReply { Ok = true, Cancelled = signIns.Cancel() },
+                BridgeConstants.TypeSignOut => await SignOutAsync(request),
+                BridgeConstants.TypeSignedIn => new BridgeReply { Ok = true, Calendars = WithLastCheck(signIns.List(), ReadStatusOrNull()) },
+                BridgeConstants.TypeCountBlocks => new BridgeReply { Ok = true, Count = await blocks.CountAsync(ct) },
+                BridgeConstants.TypeRemoveAll => await RemoveAllAsync(ct),
+                BridgeConstants.TypeBackground => Background(),
+                BridgeConstants.TypeSetBackground => await SetBackgroundAsync(request, ct),
+                BridgeConstants.TypeStart => await StartAsync(ct),
+                BridgeConstants.TypeStop => Stop(),
+                BridgeConstants.TypeZones => new BridgeReply { Ok = true, Zones = TimeZoneList.All(clock.GetCurrentInstant()) },
+                BridgeConstants.TypeSetGoogleSecret => SetGoogleSecret(request),
+                BridgeConstants.TypeClearGoogleSecret => ClearGoogleSecret(),
+                BridgeConstants.TypeDirty => SetDirty(request),
+                BridgeConstants.TypeClose => SetDirty(false),
+                _ => Failed(BridgeConstants.UnknownRequest)
+            };
+        }
+        catch (Exception ex)
+        {
+            return Failed(ErrorText.Describe(ex));
+        }
+    }
+
+    private BridgeReply Open()
+    {
+        var opened = SettingsFile.Open(paths.SettingsFile);
+        return new BridgeReply
+        {
+            Ok = true,
+            Document = opened.Document,
+            Errors = FieldErrors.From(opened.Errors, opened.Document),
+            HasOwnComments = opened.HasOwnComments,
+            Exists = opened.Exists,
+            LastWrite = Ticks(opened.LastWrite),
+            Paths = new FilePaths(paths.SettingsFile, paths.DataFolder),
+            GoogleSecretSaved = GoogleSecretSaved(),
+            MicrosoftAppId = MicrosoftAppIdSource(opened.Document),
+            ConnectionEnvironment = ConnectionEnvironment()
+        };
+    }
+
+    // The connection values set by environment variables on this computer, with the value for each app ID and the tenant.
+    private List<EnvironmentValue> ConnectionEnvironment() =>
+        BridgeConstants.ConnectionVariables
+            .Where(v => !string.IsNullOrWhiteSpace(processEnv(v.Variable)))
+            .Select(v => v with { Value = v.Field == BridgeConstants.GoogleSecretField ? null : processEnv(v.Variable)!.Trim() })
+            .ToList();
+
+    // Where the Microsoft app ID comes from: an environment variable, the settings, or nowhere.
+    private string MicrosoftAppIdSource(SettingsDocument? document) =>
+        !string.IsNullOrWhiteSpace(processEnv(Constants.MsClientIdEnv)) ? BridgeConstants.AppIdFromEnvironment
+        : !string.IsNullOrWhiteSpace(document?.Connection?.MicrosoftClientId) ? BridgeConstants.AppIdFromSettings
+        : BridgeConstants.AppIdMissing;
+
+    private BridgeReply Validate(BridgeRequest request)
+    {
+        if (request.Document is not { } document)
+        {
+            return Failed(BridgeConstants.BadRequest);
+        }
+        PaddingSettings settings;
+        try
+        {
+            settings = SettingsLoader.Load(paths.SettingsFile, SettingsWriter.ToYaml(document));
+        }
+        catch (SettingsException ex)
+        {
+            return new BridgeReply { Ok = true, Errors = FieldErrors.From(ex.Errors, document) };
+        }
+        return new BridgeReply { Ok = true, Errors = ConnectionErrors(settings) };
+    }
+
+    // The values the service would find missing at its start, each at its field in window words.
+    private List<FieldError> ConnectionErrors(PaddingSettings settings)
+    {
+        IReadOnlyList<MissingConnection> missing;
+        try
+        {
+            missing = ConnectionCheck.Missing(
+                settings,
+                EffectiveEnvironment.WithGoogleSecret(EffectiveEnvironment.Create(processEnv, settings.Connection), googleSecret));
+        }
+        catch (Exception)
+        {
+            return [];
+        }
+        return missing.Select(m => m switch
+        {
+            MissingConnection.MicrosoftAppId => new FieldError(BridgeConstants.MicrosoftAppIdPath, BridgeConstants.MicrosoftAppIdNeeded),
+            MissingConnection.GoogleAppId => new FieldError(BridgeConstants.GoogleAppIdPath, BridgeConstants.GoogleAppIdNeeded),
+            _ => new FieldError(BridgeConstants.GoogleSecretPath, BridgeConstants.GoogleSecretNeeded)
+        }).ToList();
+    }
+
+    private BridgeReply Save(BridgeRequest request)
+    {
+        if (request.Document is not { } document
+            || !long.TryParse(request.ExpectedLastWrite, NumberStyles.None, CultureInfo.InvariantCulture, out var expected))
+        {
+            return Failed(BridgeConstants.BadRequest);
+        }
+        var saved = SettingsFile.Save(paths.SettingsFile, document, expected);
+        return new BridgeReply
+        {
+            Ok = true,
+            Saved = saved.Saved,
+            ChangedOnDisk = saved.ChangedOnDisk,
+            Errors = FieldErrors.From(saved.Errors, document),
+            LastWrite = Ticks(saved.NewLastWrite),
+            MicrosoftAppId = saved.Saved ? MicrosoftAppIdSource(document) : null
+        };
+    }
+
+    private BridgeReply StartFromDefaults()
+    {
+        var saved = SettingsFile.StartFromDefaults(paths.SettingsFile);
+        if (!saved.Saved)
+        {
+            return new BridgeReply { Ok = true, Saved = false, Errors = FieldErrors.From(saved.Errors, null), LastWrite = Ticks(saved.NewLastWrite) };
+        }
+        var reply = Open();
+        reply.Saved = true;
+        return reply;
+    }
+
+    private BridgeReply Status()
+    {
+        var folderError = service.DataFolderProblem();
+        var status = ReadStatusOrNull();
+        var running = IsRunningOrFalse();
+        var check = LastCheck(status);
+        var settingsError = StatusText.ForSettingsError(status?.SettingsError);
+        var settingsSaved = settingsError is not null && SettingsSavedSince(status!);
+        if (settingsSaved)
+        {
+            settingsError = null;
+            check = new CheckView(null, null, false);
+        }
+        var state = running ? BridgeConstants.StateRunning
+            : check.Ok == false || settingsError is not null ? BridgeConstants.StateFailed
+            : BridgeConstants.StateStopped;
+        return new BridgeReply
+        {
+            Ok = true,
+            State = state,
+            LastCheckUtc = status?.LastCheckUtc,
+            LastCheckOk = check.Ok,
+            LastCheckError = check.Error,
+            SettingsError = settingsError,
+            SignedInSinceCheck = check.SignedInSince ? true : null,
+            SettingsSavedSinceCheck = settingsSaved ? true : null,
+            Created = status?.Created,
+            Updated = status?.Updated,
+            Deleted = status?.Deleted,
+            PollMinutes = status?.PollMinutes,
+            NeedsSignIn = status?.NeedsSignIn,
+            Stale = IsStale(status),
+            FolderError = folderError,
+            DataFolder = paths.ServiceDataFolder
+        };
+    }
+
+    // Ok and Error are the last check's result in the window's words. SignedInSince is true when the check failed only on
+    // sign-ins that were made again after it; Ok and Error are then left out.
+    private sealed record CheckView(bool? Ok, string? Error, bool SignedInSince);
+
+    private CheckView LastCheck(RunStatus? status)
+    {
+        if (status is null)
+        {
+            return new CheckView(null, null, false);
+        }
+        if (status.CalendarErrors is not { Length: > 0 } errors)
+        {
+            return new CheckView(status.Ok, StatusText.ForCheckError(status.Error), false);
+        }
+        var calendars = SignInsOrNull();
+        var open = errors.Where(e => !SignedInAgain(e, calendars, status)).Select(e => AsSavedNow(e, calendars)).ToList();
+        if (open.Count == 0 && !status.Ok)
+        {
+            return new CheckView(null, null, true);
+        }
+        return new CheckView(status.Ok, open.Count > 0 ? StatusText.ForCalendarError(open[0]) : StatusText.ForCheckError(status.Error), false);
+    }
+
+    // The error in the window's words of a status written by a check, giving the first calendar's error when there is one.
+    private static string? CheckErrorText(RunStatus status) =>
+        status.CalendarErrors is { Length: > 0 } errors ? StatusText.ForCalendarError(errors[0]) : StatusText.ForCheckError(status.Error);
+
+    private IReadOnlyList<CalendarSignIn>? SignInsOrNull()
+    {
+        try
+        {
+            return signIns.List();
+        }
+        catch (Exception)
+        {
+            return null;
+        }
+    }
+
+    // True when error is a sign-in problem and that calendar's saved sign-in is usable and newer than the check.
+    private static bool SignedInAgain(CalendarError error, IReadOnlyList<CalendarSignIn>? calendars, RunStatus status) =>
+        error.SignIn is not null
+        && calendars?.FirstOrDefault(c => c.Key.Equals(error.Calendar, StringComparison.OrdinalIgnoreCase)) is
+            { State: BridgeConstants.SignedIn } calendar
+        && SavedSince(calendar, status);
+
+    // A sign-in error of a calendar that is now signed out, or whose saved sign-in is now for another app ID or tenant,
+    // named as missing or mismatch.
+    private static CalendarError AsSavedNow(CalendarError error, IReadOnlyList<CalendarSignIn>? calendars)
+    {
+        var state = error.SignIn is null
+            ? null
+            : calendars?.FirstOrDefault(c => c.Key.Equals(error.Calendar, StringComparison.OrdinalIgnoreCase))?.State;
+        return state switch
+        {
+            BridgeConstants.SignedOut => error with { SignIn = Constants.SignInMissingStatus },
+            BridgeConstants.SignInMismatchState => error with { SignIn = Constants.SignInMismatchStatus },
+            _ => error
+        };
+    }
+
+    private static bool SavedSince(CalendarSignIn calendar, RunStatus status) =>
+        calendar.SavedAtUtc is { } saved
+        && ParseTime(status.LastCheckUtc) is { } checkedAt
+        && Instant.FromDateTimeUtc(DateTime.SpecifyKind(saved, DateTimeKind.Utc)) > checkedAt;
+
+    // Marks each signed-in calendar whose saved sign-in the last check couldn't use, and that wasn't made again since, as
+    // expired, mismatch or unusable.
+    private static IReadOnlyList<CalendarSignIn> WithLastCheck(IReadOnlyList<CalendarSignIn> calendars, RunStatus? status)
+    {
+        if (status?.CalendarErrors is not { Length: > 0 } errors)
+        {
+            return calendars;
+        }
+        return calendars.Select(c =>
+            c.State == BridgeConstants.SignedIn
+            && errors.FirstOrDefault(e => e.SignIn is not null && e.Calendar.Equals(c.Key, StringComparison.OrdinalIgnoreCase)) is { } error
+            && !SavedSince(c, status)
+                ? c with
+                {
+                    State = error.SignIn switch
+                    {
+                        Constants.SignInExpiredStatus => BridgeConstants.SignInExpiredState,
+                        Constants.SignInMismatchStatus => BridgeConstants.SignInMismatchState,
+                        _ => BridgeConstants.SignInUnusableState
+                    }
+                }
+                : c).ToList();
+    }
+
+    // True when the window and the service use the same settings file, it was saved more than a second after the service
+    // last tried it, and it loads with no connection errors.
+    private bool SettingsSavedSince(RunStatus status)
+    {
+        if (paths.BackgroundUnavailableReason is not null
+            || ParseTime(status.SettingsErrorUtc) is not { } failedAt
+            || !File.Exists(paths.SettingsFile))
+        {
+            return false;
+        }
+        var savedAt = Instant.FromDateTimeUtc(File.GetLastWriteTimeUtc(paths.SettingsFile));
+        if (savedAt <= failedAt + Duration.FromSeconds(BridgeConstants.StatusTimeSlackSeconds))
+        {
+            return false;
+        }
+        try
+        {
+            return ConnectionErrors(SettingsLoader.Load(paths.SettingsFile)).Count == 0;
+        }
+        catch (SettingsException)
+        {
+            return false;
+        }
+    }
+
+    private static Instant? ParseTime(string? text) =>
+        text is not null && StatusTime.Parse(text) is { Success: true } parsed ? parsed.Value : null;
+
+    // A status file or lock that can't be read counts as no status and not running.
+    private RunStatus? ReadStatusOrNull()
+    {
+        try
+        {
+            return service.ReadStatus();
+        }
+        catch (Exception)
+        {
+            return null;
+        }
+    }
+
+    private bool EnabledHereOrFalse()
+    {
+        try
+        {
+            return service.ReadBackground().EnabledHere;
+        }
+        catch (Exception)
+        {
+            return false;
+        }
+    }
+
+    private bool IsRunningOrFalse()
+    {
+        try
+        {
+            return service.IsRunning();
+        }
+        catch (Exception)
+        {
+            return false;
+        }
+    }
+
+    // True when there is no last check or it is older than the longer of two poll intervals and five minutes.
+    private bool IsStale(RunStatus? status)
+    {
+        if (status is null)
+        {
+            return true;
+        }
+        var parsed = StatusTime.Parse(status.LastCheckUtc);
+        if (!parsed.Success)
+        {
+            return true;
+        }
+        var polls = BridgeConstants.StalePolls * (long)Math.Max(status.PollMinutes, Constants.MinPollMinutes);
+        var limit = Duration.FromMinutes(Math.Max(polls, BridgeConstants.StaleMinimumMinutes));
+        return clock.GetCurrentInstant() - parsed.Value > limit;
+    }
+
+    private async Task<BridgeReply> SignInAsync(BridgeRequest request, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(request.Key))
+        {
+            return Failed(BridgeConstants.BadRequest);
+        }
+        return await signIns.SignInAsync(request.Key, ct) switch
+        {
+            SignInOutcome.SignedIn => new BridgeReply { Ok = true },
+            SignInOutcome.Busy => Failed(BridgeConstants.SignInBusy),
+            _ => new BridgeReply { Ok = false, Error = BridgeConstants.SignInCancelled, Cancelled = true }
+        };
+    }
+
+    private async Task<BridgeReply> SignOutAsync(BridgeRequest request)
+    {
+        if (string.IsNullOrWhiteSpace(request.Key))
+        {
+            return Failed(BridgeConstants.BadRequest);
+        }
+        return await signIns.SignOutAsync(request.Key) ? new BridgeReply { Ok = true } : Failed(BridgeConstants.SignInBusy);
+    }
+
+    // Holds the run locks while removing.
+    private async Task<BridgeReply> RemoveAllAsync(CancellationToken ct)
+    {
+        lock (_gate)
+        {
+            if (_removing)
+            {
+                return Failed(BridgeConstants.RemovingBlocks);
+            }
+            _removing = true;
+        }
+        try
+        {
+            using var held = service.TryHoldRunLock();
+            if (held is null)
+            {
+                return new BridgeReply { Ok = false, Error = BridgeConstants.StopBeforeRemoving, Running = true };
+            }
+            var removed = await blocks.RemoveAllAsync(ct);
+            return new BridgeReply { Ok = true, Count = removed.Count, SomeMayRemain = removed.SomeMayRemain };
+        }
+        finally
+        {
+            lock (_gate)
+            {
+                _removing = false;
+            }
+        }
+    }
+
+    private BridgeReply Background()
+    {
+        var entry = service.ReadBackground();
+        return new BridgeReply
+        {
+            Ok = true,
+            Available = paths.BackgroundUnavailableReason is null,
+            Reason = paths.BackgroundUnavailableReason,
+            Enabled = entry.Enabled,
+            EnabledHere = entry.EnabledHere,
+            OtherPath = entry.OtherPath,
+            Running = IsRunningOrFalse()
+        };
+    }
+
+    // Turning it on waits, as start does, for the service to run.
+    private async Task<BridgeReply> SetBackgroundAsync(BridgeRequest request, CancellationToken ct)
+    {
+        if (request.Enabled is not { } enabled)
+        {
+            return Failed(BridgeConstants.BadRequest);
+        }
+        if (paths.BackgroundUnavailableReason is { } reason)
+        {
+            return Failed(reason);
+        }
+        var started = clock.GetCurrentInstant();
+        ILaunchedProcess? child;
+        bool wasRunning;
+        try
+        {
+            lock (_gate)
+            {
+                if (_removing)
+                {
+                    return Failed(BridgeConstants.RemovingBlocks);
+                }
+                wasRunning = IsRunningOrFalse();
+                child = service.SetBackground(enabled);
+            }
+        }
+        catch (Exception ex) when (enabled && EnabledHereOrFalse())
+        {
+            var state = Background();
+            state.Ok = false;
+            state.Error = string.Format(BridgeConstants.BackgroundOnStartFailed, ErrorText.Describe(ex));
+            return state;
+        }
+        catch (PaddingConfigurationException ex)
+        {
+            return Failed(ex.Message);
+        }
+        catch (Exception ex)
+        {
+            return Failed(string.Format(
+                enabled ? BridgeConstants.BackgroundOnFailed : BridgeConstants.BackgroundOffFailed, ErrorText.Describe(ex)));
+        }
+        using (child)
+        {
+            if (enabled && !wasRunning)
+            {
+                await WaitForStartAsync(child, started, ct);
+            }
+        }
+        return Background();
+    }
+
+    // Starts the service and waits a few seconds to see it run. A service that stops at once gives the reason it left in status.json.
+    private async Task<BridgeReply> StartAsync(CancellationToken ct)
+    {
+        if (paths.BackgroundUnavailableReason is { } reason)
+        {
+            return Failed(reason);
+        }
+        var started = clock.GetCurrentInstant();
+        ILaunchedProcess? child;
+        lock (_gate)
+        {
+            if (_removing)
+            {
+                return Failed(BridgeConstants.RemovingBlocks);
+            }
+            if (service.IsRunning())
+            {
+                return new BridgeReply { Ok = true, Running = true };
+            }
+            child = service.Start();
+        }
+        using (child)
+        {
+            return await WaitForStartAsync(child, started, ct) switch
+            {
+                StartOutcome.Running => new BridgeReply { Ok = true, Running = true },
+                StartOutcome.Stopped => new BridgeReply { Ok = false, Error = StoppedReason(started), Running = false },
+                _ => new BridgeReply { Ok = true }
+            };
+        }
+    }
+
+    // Waits until the service has checked since started, the started process ends, a service seen running stops, or the wait is over.
+    private async Task<StartOutcome> WaitForStartAsync(ILaunchedProcess? child, Instant started, CancellationToken ct)
+    {
+        var deadline = DateTime.UtcNow + _startWait;
+        var seenRunning = false;
+        while (true)
+        {
+            var running = IsRunningOrFalse();
+            if (child is { HasExited: true } || (seenRunning && !running))
+            {
+                return running ? StartOutcome.Running : StartOutcome.Stopped;
+            }
+            seenRunning |= running;
+            if (running && CheckedSince(ReadStatusOrNull(), started))
+            {
+                return StartOutcome.Running;
+            }
+            if (DateTime.UtcNow >= deadline)
+            {
+                return running ? StartOutcome.Running : StartOutcome.StillStarting;
+            }
+            await Task.Delay(TimeSpan.FromMilliseconds(BridgeConstants.StartPollMilliseconds), ct);
+        }
+    }
+
+    // Whether status was written by a check at or after started, with the saved settings in use.
+    private static bool CheckedSince(RunStatus? status, Instant started) =>
+        status is { SettingsError: null } && WrittenSince(status.LastCheckUtc, started);
+
+    private static bool WrittenSince(string? time, Instant started) =>
+        ParseTime(time) is { } at && at >= started - Duration.FromSeconds(BridgeConstants.StatusTimeSlackSeconds);
+
+    // Why a service that was started at started stopped: a settings error or the error of a check, either written since then.
+    private string StoppedReason(Instant started)
+    {
+        var status = ReadStatusOrNull();
+        string? reason = null;
+        if (status?.SettingsError is { } settingsError && WrittenSince(status.SettingsErrorUtc, started))
+        {
+            reason = StatusText.ForSettingsError(settingsError);
+        }
+        if (reason is null && status is { Ok: false } && WrittenSince(status.LastCheckUtc, started))
+        {
+            reason = CheckErrorText(status);
+        }
+        return reason is null ? BridgeConstants.StoppedAfterStart : string.Format(BridgeConstants.StoppedAfterStartReason, reason);
+    }
+
+    private enum StartOutcome
+    {
+        Running,
+        Stopped,
+        StillStarting
+    }
+
+    private BridgeReply Stop()
+    {
+        if (!service.IsRunning())
+        {
+            return new BridgeReply { Ok = true, Running = false };
+        }
+        return service.TryStop()
+            ? new BridgeReply { Ok = true, Running = false }
+            : new BridgeReply { Ok = false, Error = BridgeConstants.StopFailed, Running = true };
+    }
+
+    private BridgeReply SetGoogleSecret(BridgeRequest request)
+    {
+        if (string.IsNullOrWhiteSpace(request.Secret))
+        {
+            return Failed(BridgeConstants.GoogleSecretMissing);
+        }
+        googleSecret.Write(request.Secret.Trim());
+        return new BridgeReply { Ok = true, GoogleSecretSaved = true };
+    }
+
+    private BridgeReply ClearGoogleSecret()
+    {
+        googleSecret.Delete();
+        return new BridgeReply { Ok = true, GoogleSecretSaved = false };
+    }
+
+    private bool GoogleSecretSaved()
+    {
+        try
+        {
+            return googleSecret.Read() is not null;
+        }
+        catch (Exception)
+        {
+            return false;
+        }
+    }
+
+    private BridgeReply SetDirty(BridgeRequest request) =>
+        request.Dirty is { } dirty ? SetDirty(dirty) : Failed(BridgeConstants.BadRequest);
+
+    private BridgeReply SetDirty(bool dirty)
+    {
+        _dirty = dirty;
+        return new BridgeReply { Ok = true };
+    }
+
+    private static string Ticks(long ticks) => ticks.ToString(CultureInfo.InvariantCulture);
+
+    private static BridgeReply Failed(string error) => new() { Ok = false, Error = error };
+}

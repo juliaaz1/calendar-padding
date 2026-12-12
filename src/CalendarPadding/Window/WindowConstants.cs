@@ -1,0 +1,60 @@
+namespace CalendarPadding.Window;
+
+public static class WindowConstants
+{
+    public const string WindowTitle = "Calendar padding settings";
+    public const int WindowWidth = 1100;
+    public const int WindowHeight = 760;
+    public const int WindowMinWidth = 900;
+    public const int WindowMinHeight = 640;
+    public const int StandardDpi = 96;
+    public const double UnscaledFactor = 1.0;
+    public const string SchemeDefault = "app";
+    public const string SchemeWindows = "http";
+    public const string Host = "ui";
+    public const string RootPath = "index.html";
+    public const string ResourcePrefix = "CalendarPadding.Ui.";
+    public const string MessageTypeProperty = "type";
+    public const string MessageTypeDone = "done";
+    public const string MessageTypeDirty = "dirty";
+    public const string MessageTypeClose = "close";
+    public const string CloseRequestedMessage = """{"type":"closeRequested"}""";
+    public const int SelfTestTimeoutSeconds = 20;
+    public const string ThreadName = "SettingsWindow";
+    public const char PathSeparator = '/';
+    public const char ResourceSeparator = '.';
+    public const string SchemeSeparator = "://";
+    public const string IdProperty = "id";
+    public const string OkProperty = "ok";
+    public const string ErrorProperty = "error";
+    public const string WebView2Missing = "The settings window needs the Microsoft Edge WebView2 Runtime. Install it from https://go.microsoft.com/fwlink/p/?LinkId=2124703 and try again.";
+    public const string WebKitMissing = "The settings window needs WebKitGTK (libwebkit2gtk-4.1). Install it with your package manager and try again.";
+    public const string HandlerFailed = "Settings window message failed: ";
+    public const string DisplayEnv = "DISPLAY";
+    public const string WaylandDisplayEnv = "WAYLAND_DISPLAY";
+    public const string NoScreen =
+        "The settings window needs a desktop session, and none was found. Edit settings.yaml in a text editor instead. settings.example.yaml, next to the program, explains each setting.";
+    public const string ContentTypeHtml = "text/html";
+    public const string ContentTypeJs = "text/javascript";
+    public const string ContentTypeCss = "text/css";
+    public const string ContentTypeSvg = "image/svg+xml";
+    public const string ContentTypePng = "image/png";
+    public const string ContentTypeWoff2 = "font/woff2";
+    public const string ContentTypeOther = "application/octet-stream";
+    public const string ExtensionHtml = ".html";
+    public const string ExtensionJs = ".js";
+    public const string ExtensionCss = ".css";
+    public const string ExtensionSvg = ".svg";
+    public const string ExtensionPng = ".png";
+    public const string ExtensionWoff2 = ".woff2";
+    public const int ConsoleProcessListSize = 2;
+    public const uint ProcessesInOwnConsole = 1;
+    public const uint MessageBoxIconError = 0x10;
+    public const string IconResourceWindows = "CalendarPadding.Assets.app.ico";
+    public const string IconResourceOther = "CalendarPadding.Assets.app-256.png";
+    public const string IconFolder = "calendar-padding";
+    public const string IconFolderSeparator = "-";
+    public const string IconMissing = "The window icon is not in this program: ";
+    public const string IconNotDeleted = "The window icon folder could not be deleted: ";
+    public const string IconNotWritten = "The window icon could not be written, so the window uses the default icon: ";
+}

@@ -1,0 +1,87 @@
+# Copy to settings.yaml and edit. Rules are checked in order; the first match wins.
+# Every setting is described in docs/SETUP.md under "Settings reference".
+# A key the program doesn't know, or a key listed twice, is an error.
+timeZone: America/Chicago
+horizonDays: 60
+pollMinutes: 1
+padShowAs: [Busy, OutOfOffice]
+
+defaultPadding:
+  before: 0
+  after: 0
+  label: Padding
+
+blockCategory: Padding
+noPaddingCategory: No padding
+padCategoryPrefix: Pad
+mirrorSubject: Busy
+
+rules:
+  - titleContains: Gym
+    before: 30
+    after: 30
+    labelBefore: Travel
+    labelAfter: Travel
+  - titleContains: Team Demo
+    before: 0
+    after: 0
+  - titleContains: Demo
+    before: 15
+    after: 30
+    labelBefore: Prep
+    labelAfter: Wrap-up
+  - categoryEquals: Travel
+    before: 45
+    after: 45
+    labelBefore: Travel
+    labelAfter: Travel
+#  - meetings: true
+#    before: 10
+#    after: 10
+#    labelBefore: Prep
+#    labelAfter: Wrap-up
+
+# Closes the rest of a day once it has this many meetings.
+# dailyLimit:
+#   max: 4
+#   dayStart: "08:00"
+#   dayEnd: "18:00"
+#   label: Fully booked
+
+# Keeps time free inside a window, such as an hour for lunch. Leave out
+# minutes to fill every free stretch of the window, for a no-meeting day.
+# keepFree:
+#   - label: Lunch
+#     days: [Mon, Tue, Wed, Thu, Fri]
+#     from: "11:30"
+#     to: "14:00"
+#     minutes: 60
+#     prefer: "12:00"
+
+# Other calendars whose events are padded and mirrored into the work calendar.
+# Keys may use only letters, digits, '-' and '_', not starting with '-'. An
+# outlook calendar without calendarId reads the account's default calendar.
+# email is optional for caldav and ics: events where that attendee declined
+# count as free.
+# extraCalendars:
+#   - key: personal
+#     type: outlook
+#   - key: home
+#     type: google
+#     calendarId: primary
+#   - key: family
+#     type: caldav
+#     urlEnv: PAD_FAMILY_CALDAV_URL
+#     usernameEnv: PAD_FAMILY_CALDAV_USER
+#     passwordEnv: PAD_FAMILY_CALDAV_PASSWORD
+#     email: you@example.com # invitations this address declined count as free
+#   - key: holidays
+#     type: ics
+#     urlEnv: PAD_HOLIDAYS_ICS_URL
+
+# App IDs for sign-in. These are public identifiers and safe to keep here. An environment
+# variable (PAD_MS_CLIENT_ID, PAD_MS_TENANT, PAD_GOOGLE_CLIENT_ID) wins when set.
+# connection:
+#   microsoftClientId: 00000000-0000-0000-0000-000000000000
+#   microsoftTenant: organizations
+#   googleClientId: 000000000000-example.apps.googleusercontent.com

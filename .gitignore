@@ -1,0 +1,15 @@
+bin/
+obj/
+.vs/
+.vscode/
+*.user
+*.suo
+TestResults/
+publish/
+
+# Local settings, sign-in tokens and data
+settings.yaml
+data/
+*.bin
+*.protected
+.env

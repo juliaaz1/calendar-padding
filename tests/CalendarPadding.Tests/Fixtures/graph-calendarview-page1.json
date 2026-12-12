@@ -1,0 +1,31 @@
+{
+  "@odata.context": "https://graph.microsoft.com/v1.0/$metadata#users('owner')/calendarView(id,subject,start,end,isAllDay,showAs,categories,location,isCancelled,singleValueExtendedProperties())",
+  "@odata.nextLink": "https://graph.microsoft.com/v1.0/me/calendarView?startDateTime=2026-12-07T00:00:00&endDateTime=2026-12-14T00:00:00&$skiptoken=page2",
+  "value": [
+    {
+      "id": "evt-1",
+      "subject": "Sample planning meeting",
+      "start": { "dateTime": "2026-12-08T15:00:00.0000000", "timeZone": "UTC" },
+      "end": { "dateTime": "2026-12-08T16:00:00.0000000", "timeZone": "UTC" },
+      "isAllDay": false,
+      "isCancelled": false,
+      "showAs": "busy",
+      "categories": ["Sample category"],
+      "location": { "displayName": "Sample room" }
+    },
+    {
+      "id": "blk-1",
+      "subject": "Padding",
+      "start": { "dateTime": "2026-12-08T14:30:00.0000000", "timeZone": "UTC" },
+      "end": { "dateTime": "2026-12-08T15:00:00.0000000", "timeZone": "UTC" },
+      "isAllDay": false,
+      "isCancelled": false,
+      "showAs": "busy",
+      "categories": ["Padding"],
+      "location": { "displayName": "" },
+      "singleValueExtendedProperties": [
+        { "id": "String {870f3d85-0131-4c7e-b771-007c768861ae} Name CalendarPaddingBlock", "value": "v1|before|work|evt-1" }
+      ]
+    }
+  ]
+}
