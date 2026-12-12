@@ -46,12 +46,12 @@ calendar-padding writes the padding into your calendar as its own short **Busy**
 
 | | |
 |---|---|
-| ⏱️ **Pads the events you choose** | Match by title, Outlook category, or any meeting with other people. Pick the minutes before and after and what each block is called: Travel, Prep, Wrap-up. |
-| 🔁 **Follows your changes** | Move an event, change its length or cancel it, and its blocks move or disappear with it at the next check, every minute by default. |
-| 🛑 **Closes busy days** | Once a day has 4 meetings, or however many you choose, the rest of your workday shows as **Fully booked**. Cancel one and the day opens again. Bookings has no daily limit of its own ([1](https://learn.microsoft.com/en-us/answers/questions/4564555/bookings-limit-number-of-bookings-in-a-day), [2](https://learn.microsoft.com/en-us/answers/questions/5109838/limiting-the-number-of-appointments-that-can-be-sc)). |
-| 🥗 **Keeps time free** | Keep an hour for lunch somewhere between 11:30 and 2:00. The block sits at noon and moves to the nearest free hour when a meeting lands on it. Leave out the length and the whole window stays free, for a no-meeting day. |
-| 🏠 **Shows your personal calendars as busy** | Your dentist appointment in Google Calendar blocks your work calendar as a plain **Busy** block, without its title. Works with Google, iCloud and other CalDAV calendars, Outlook.com and calendar feed links (.ics). |
-| ✋ **Takes one-off changes from Outlook** | Give an event the category **No padding** to skip it, or **Pad 15/30** for 15 minutes before and 30 after. |
+| **Pads the events you choose** | Match by title, Outlook category, or any meeting with other people. Pick the minutes before and after and what each block is called: Travel, Prep, Wrap-up. |
+| **Follows your changes** | Move an event, change its length or cancel it, and its blocks move or disappear with it at the next check, every minute by default. |
+| **Closes busy days** | Once a day has 4 meetings, or however many you choose, the rest of your workday shows as **Fully booked**. Cancel one and the day opens again. Bookings has no daily limit of its own ([1](https://learn.microsoft.com/en-us/answers/questions/4564555/bookings-limit-number-of-bookings-in-a-day), [2](https://learn.microsoft.com/en-us/answers/questions/5109838/limiting-the-number-of-appointments-that-can-be-sc)). |
+| **Keeps time free** | Keep an hour for lunch somewhere between 11:30 and 2:00. The block sits at noon and moves to the nearest free hour when a meeting lands on it. Leave out the length and the whole window stays free, for a no-meeting day. |
+| **Shows your personal calendars as busy** | Your dentist appointment in Google Calendar blocks your work calendar as a plain **Busy** block, without its title. Works with Google, iCloud and other CalDAV calendars, Outlook.com and calendar feed links (.ics). |
+| **Takes one-off changes from Outlook** | Give an event the category **No padding** to skip it, or **Pad 15/30** for 15 minutes before and 30 after. |
 
 <p align="center">
   <img src="assets/settings-busy-days.png" alt="The Busy days page: close the rest of the day after 4 meetings between 8:00 AM and 6:00 PM, and keep 60 minutes free for lunch between 11:30 and 14:00 on weekdays." width="92%">
