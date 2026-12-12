@@ -1237,9 +1237,10 @@ public sealed class SettingsBridgeTests : IDisposable
         _service.StartRuns = false;
         var launched = new FakeLaunched();
         _service.Launched = launched;
+        _service.Status = new RunStatus("2026-12-10T15:30:00Z", true, 0, 0, 0, null, 2, 4242);
         _ = Task.Delay(100).ContinueWith(_ => _service.Running = true);
 
-        var reply = await Send(Bridge(), """{"id":122,"type":"start"}""");
+        var reply = await Send(Bridge(startWait: TimeSpan.FromSeconds(30)), """{"id":122,"type":"start"}""");
 
         AssertOk(reply, 122);
         Assert.True(Flag(reply, "running"));

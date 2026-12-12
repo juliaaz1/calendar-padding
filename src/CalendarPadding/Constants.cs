@@ -107,8 +107,8 @@ public static class Constants
     public const string ReadScope = "Calendars.Read";
     public const string TempFileExtension = ".tmp";
     public const int TempFileRandomBytes = 8;
-    public const int ReplaceFileAttempts = 5;
-    public const int ReplaceFileRetryMilliseconds = 50;
+    public const int ReplaceFileAttempts = 10;
+    public const int ReplaceFileRetryMilliseconds = 100;
     public const int SharingViolationHResult = unchecked((int)0x80070020);
     public const int AccessDeniedHResult = unchecked((int)0x80070005);
     public const UnixFileMode PrivateFolderMode = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute;
