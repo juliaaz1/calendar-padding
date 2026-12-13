@@ -98,6 +98,13 @@ public sealed class BackgroundStartTests : IDisposable
               <string>{{Path.GetDirectoryName(exe)}}</string>
               <key>RunAtLoad</key>
               <true/>
+              <key>KeepAlive</key>
+              <dict>
+                <key>SuccessfulExit</key>
+                <false/>
+              </dict>
+              <key>ThrottleInterval</key>
+              <integer>60</integer>
             </dict>
             </plist>
 
@@ -152,7 +159,8 @@ public sealed class BackgroundStartTests : IDisposable
             ExecStart="{{exe.Replace("\\", "\\\\")}}" run
             WorkingDirectory={{Path.GetDirectoryName(exe)}}
             Restart=on-failure
-            RestartPreventExitStatus=1 2
+            RestartSec=60
+            RestartPreventExitStatus=1
 
             [Install]
             WantedBy=default.target
@@ -215,7 +223,7 @@ public sealed class BackgroundStartTests : IDisposable
         var text = File.ReadAllText(Path.Combine(_home, ".config", "systemd", "user", "calendar-padding.service"));
         Assert.Contains("a%%b", text);
         Assert.Contains("c$$d\\\"e", text);
-        Assert.Contains("RestartPreventExitStatus=1 2", text);
+        Assert.Contains("RestartPreventExitStatus=1", text);
     }
 
     [Fact]

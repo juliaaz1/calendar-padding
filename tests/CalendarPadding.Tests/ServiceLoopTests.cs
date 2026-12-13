@@ -640,31 +640,95 @@ public sealed class ServiceLoopTests : IDisposable
         Assert.Equal([null, null], reports);
     }
 
-    [Fact]
-    public async Task Start_BuildFails_ReportsTheReasonAndStops()
+    private sealed class CountingRunner(Action ran) : IServiceRunner
     {
-        WriteSettings(Yaml(30, 2));
-        var reports = new List<string?>();
-        var loop = new ServiceLoop(
-            _ => throw new SettingsException(["Environment variable PAD_MS_CLIENT_ID is not set.", "Calendar 'x' is missing the name of an environment variable."]),
-            SettingsLoader.Load, _path, NullLogger.Instance, new Delays().Delay, reportSettings: reports.Add);
-
-        await Assert.ThrowsAsync<SettingsException>(() => loop.RunAsync(CancellationToken.None));
-
-        Assert.Equal(
-            ["Environment variable PAD_MS_CLIENT_ID is not set. Calendar 'x' is missing the name of an environment variable."], reports);
+        public Task<RunResult> RunPollAsync(CancellationToken ct)
+        {
+            ran();
+            return Task.FromResult(new RunResult(0, 0, 0, false, null));
+        }
     }
 
     [Fact]
-    public async Task Start_SettingsDoNotLoad_ReportsTheReasonAndStops()
+    public async Task Start_BuildFails_ReportsWaitsAPollAndTriesAgain()
+    {
+        WriteSettings(Yaml(30, 2));
+        var reports = new List<string?>();
+        var logger = new CapturingLogger<ServiceLoopTests>();
+        var builds = 0;
+        var runs = 0;
+        var delays = new Delays(stopAfter: 3);
+        var loop = new ServiceLoop(
+            _ => ++builds < 3
+                ? throw new SettingsException(["Environment variable PAD_MS_CLIENT_ID is not set.", "Calendar 'x' is missing the name of an environment variable."])
+                : new CountingRunner(() => runs++),
+            SettingsLoader.Load, _path, logger, delays.Delay, reportSettings: reports.Add);
+
+        await RunUntilStopped(loop);
+
+        const string reason = "Environment variable PAD_MS_CLIENT_ID is not set. Calendar 'x' is missing the name of an environment variable.";
+        Assert.Equal(3, builds);
+        Assert.Equal(1, runs);
+        Assert.Equal([TimeSpan.FromMinutes(2), TimeSpan.FromMinutes(2), TimeSpan.FromMinutes(2)], delays.Seen);
+        Assert.Equal([reason, reason, null], reports);
+        Assert.Single(logger.Errors, m => m.Contains("PAD_MS_CLIENT_ID"));
+    }
+
+    [Fact]
+    public async Task Start_SettingsDoNotLoad_WaitsAMinuteAndTriesAgain()
     {
         WriteSettings("timeZone: Mars/Base\n");
         var reports = new List<string?>();
+        var runs = 0;
+        var delays = new Delays(n => { if (n == 1) { WriteSettings(Yaml(30, 2)); } }, stopAfter: 2);
         var loop = new ServiceLoop(
-            _ => new FixedRunner([]), SettingsLoader.Load, _path, NullLogger.Instance, new Delays().Delay, reportSettings: reports.Add);
+            _ => new CountingRunner(() => runs++), SettingsLoader.Load, _path, NullLogger.Instance, delays.Delay,
+            reportSettings: reports.Add);
 
-        await Assert.ThrowsAsync<SettingsException>(() => loop.RunAsync(CancellationToken.None));
+        await RunUntilStopped(loop);
 
-        Assert.Contains("Mars/Base", Assert.Single(reports));
+        Assert.Equal([TimeSpan.FromMinutes(1), TimeSpan.FromMinutes(2)], delays.Seen);
+        Assert.Equal(2, reports.Count);
+        Assert.Contains("Mars/Base", reports[0]);
+        Assert.Null(reports[1]);
+        Assert.Equal(1, runs);
+    }
+
+    [Fact]
+    public async Task Start_SettingsFileMissing_WaitsAndTriesAgain()
+    {
+        var reports = new List<string?>();
+        var runs = 0;
+        var delays = new Delays(n => { if (n == 2) { WriteSettings(Yaml(30, 2)); } }, stopAfter: 3);
+        var loop = new ServiceLoop(
+            _ => new CountingRunner(() => runs++), SettingsLoader.Load, _path, NullLogger.Instance, delays.Delay,
+            reportSettings: reports.Add);
+
+        await RunUntilStopped(loop);
+
+        Assert.Equal([TimeSpan.FromMinutes(1), TimeSpan.FromMinutes(1), TimeSpan.FromMinutes(2)], delays.Seen);
+        Assert.Equal(1, runs);
+        Assert.Null(reports[^1]);
+    }
+
+    [Fact]
+    public async Task Start_UnexpectedBuildFailure_WaitsAndTriesAgain()
+    {
+        WriteSettings(Yaml(30, 2));
+        var reports = new List<string?>();
+        var builds = 0;
+        var runs = 0;
+        var delays = new Delays(stopAfter: 2);
+        var loop = new ServiceLoop(
+            _ => ++builds == 1 ? throw new InvalidOperationException("secret title Dentist") : new CountingRunner(() => runs++),
+            SettingsLoader.Load, _path, NullLogger.Instance, delays.Delay, reportSettings: reports.Add);
+
+        await RunUntilStopped(loop);
+
+        Assert.Equal(2, builds);
+        Assert.Equal(1, runs);
+        Assert.Equal(2, reports.Count);
+        Assert.DoesNotContain("Dentist", reports[0]);
+        Assert.Null(reports[1]);
     }
 }

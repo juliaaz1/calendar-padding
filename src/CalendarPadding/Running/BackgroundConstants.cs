@@ -4,6 +4,7 @@ public static class BackgroundConstants
 {
     public const string HiddenFlag = "--hidden";
     public const string AlreadyRunningMessage = "Calendar padding is already running.";
+    public const string StartFailedMessage = "Calendar padding could not start. Trying again in {Minutes} min: {Reason}";
     public const string ServiceProcessName = "calendar-padding";
 
     public const string RunKeyPath = @"Software\Microsoft\Windows\CurrentVersion\Run";
@@ -51,6 +52,13 @@ public static class BackgroundConstants
           <string>{2}</string>
           <key>RunAtLoad</key>
           <true/>
+          <key>KeepAlive</key>
+          <dict>
+            <key>SuccessfulExit</key>
+            <false/>
+          </dict>
+          <key>ThrottleInterval</key>
+          <integer>60</integer>
         </dict>
         </plist>
 
@@ -85,7 +93,8 @@ public static class BackgroundConstants
         ExecStart="{0}" run
         WorkingDirectory={1}
         Restart=on-failure
-        RestartPreventExitStatus=1 2
+        RestartSec=60
+        RestartPreventExitStatus=1
 
         [Install]
         WantedBy=default.target

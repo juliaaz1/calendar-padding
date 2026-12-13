@@ -26,7 +26,7 @@ public sealed class TokenStoreFactory
         _logger = logger;
         _verifyProtection = verifyProtection;
         _openProtected = openProtected;
-        _choice = new Lazy<StoreChoice>(Choose);
+        _choice = new Lazy<StoreChoice>(Choose, LazyThreadSafetyMode.PublicationOnly);
         Directory = getEnv(Constants.DataDirEnv) ?? Constants.DefaultDataDir;
     }
 

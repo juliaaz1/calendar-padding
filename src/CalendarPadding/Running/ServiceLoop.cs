@@ -30,15 +30,9 @@ public sealed class ServiceLoop(
 
     public async Task RunAsync(CancellationToken ct)
     {
-        _seenWriteTime = File.GetLastWriteTimeUtc(settingsPath);
-        try
+        while (!TryStart())
         {
-            Apply(load(settingsPath));
-        }
-        catch (Exception ex) when (ex is SettingsException or PaddingConfigurationException)
-        {
-            reportSettings?.Invoke(SettingsErrorStatus.Describe(ex));
-            throw;
+            await delay(TimeSpan.FromMinutes(_pollMinutes), ct);
         }
         reportSettings?.Invoke(null);
         while (!ct.IsCancellationRequested)
@@ -54,6 +48,28 @@ public sealed class ServiceLoop(
                 logger.LogError(Constants.RunFailedMessage, ErrorText.Describe(ex));
             }
             await delay(TimeSpan.FromMinutes(_pollMinutes), ct);
+        }
+    }
+
+    // Loads and builds the settings. On failure, reports and logs why, sets the wait before the next try to the settings'
+    // poll interval (one minute when they don't load), and returns false.
+    private bool TryStart()
+    {
+        _seenWriteTime = File.GetLastWriteTimeUtc(settingsPath);
+        _pollMinutes = Constants.MinPollMinutes;
+        try
+        {
+            var settings = load(settingsPath);
+            _pollMinutes = Math.Max(settings.PollMinutes, Constants.MinPollMinutes);
+            Apply(settings);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            var reason = SettingsErrorStatus.Describe(ex);
+            reportSettings?.Invoke(reason);
+            LogOnce(reason, () => logger.LogError(BackgroundConstants.StartFailedMessage, _pollMinutes, reason));
+            return false;
         }
     }
 
