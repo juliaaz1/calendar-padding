@@ -477,7 +477,12 @@
             refreshStatus();
             return true;
         }
-        state.errors = reply.errors || [];
+        const errors = reply.errors || [];
+        if (errors.length === 1 && errors[0].path === '') {
+            setNotice(errors[0].message);
+            return false;
+        }
+        state.errors = errors;
         render();
         setNotice(FIX_TEXT);
         showFirstError();
