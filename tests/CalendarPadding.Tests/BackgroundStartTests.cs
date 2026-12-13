@@ -320,6 +320,7 @@ public sealed class BackgroundStartTests : IDisposable
         ["XML_CHARS"] = "a & b < c > d \" e ' f",
         ["SHELL_CHARS"] = "back\\slash \"quote\" `tick` $HOME ${X} 100%",
         ["LINES"] = "one\ntwo\r\nthree",
+        ["OTHER_BREAKS"] = string.Join("x", (char)0x85, (char)0x2028, (char)0x2029),
         ["SPACES"] = "  padded  ",
         ["EMPTY_LOOKING"] = "#not a comment"
     };

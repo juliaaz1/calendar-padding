@@ -183,14 +183,14 @@ public sealed class MacBackgroundStart(string homeDir, Func<int> userId, IComman
         }
     }
 
+    // The format's line endings become line feeds. The values are written as they are.
     internal static string PlistText(string exePath, IReadOnlyDictionary<string, string> environment) =>
         string.Format(
-                BackgroundConstants.PlistFormat,
-                BackgroundConstants.LaunchAgentLabel,
-                XmlText(exePath),
-                XmlText(Path.GetDirectoryName(exePath) ?? string.Empty),
-                EnvironmentBlock(environment))
-            .ReplaceLineEndings(BackgroundConstants.EntryNewLine);
+            BackgroundConstants.PlistFormat.ReplaceLineEndings(BackgroundConstants.EntryNewLine),
+            BackgroundConstants.LaunchAgentLabel,
+            XmlText(exePath),
+            XmlText(Path.GetDirectoryName(exePath) ?? string.Empty),
+            EnvironmentBlock(environment));
 
     // The first ProgramArguments entry of a LaunchAgent, or null when the text isn't such a plist.
     internal static string? ExePathOf(string plist) => ExePathOf(RootDict(plist));
