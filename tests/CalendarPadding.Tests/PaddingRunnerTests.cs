@@ -876,8 +876,8 @@ public sealed class PaddingRunnerTests
         await Runner(work, new StringWriter()).RunOnceAsync(false, CancellationToken.None);
         var personal = new FakeExtraCalendar(
             "personal",
-            [Event("p1", "2026-12-08 17:30", "2026-12-08 18:00", "School run", "personal"),
-             Event("p2", "2026-12-09 19:00", "2026-12-09 19:30", "School run", "personal")]);
+            [Event("p1", "2026-12-08 17:30", "2026-12-08 18:00", "Travel", "personal"),
+             Event("p2", "2026-12-09 19:00", "2026-12-09 19:30", "Travel", "personal")]);
         var blocks = work.Events.Where(e => e.Tag is not null).ToList();
         work.Calls.Clear();
 
@@ -886,6 +886,29 @@ public sealed class PaddingRunnerTests
         Assert.Equal(new RunResult(0, 0, 0, false, null), result);
         Assert.Empty(work.Calls);
         Assert.Equal(blocks, work.Events.Where(e => e.Tag is not null));
+    }
+
+    [Fact]
+    public async Task RunOnce_PersonalEventsAtTheTimesOfBeforeBlocks_AreMirroredWithoutStopping()
+    {
+        var work = new FakeWorkCalendar();
+        work.Add(Gym("gym1", "2026-12-08 18:00", "2026-12-08 19:00"));
+        work.Add(Gym("gym2", "2026-12-09 18:00", "2026-12-09 19:00"));
+        work.Add(Gym("gym3", "2026-12-10 18:00", "2026-12-10 19:00"));
+        await BeforeOnlyRunner(work).RunOnceAsync(false, CancellationToken.None);
+        var commute = new FakeExtraCalendar(
+            "personal",
+            [Event("c1", "2026-12-08 17:30", "2026-12-08 18:00", "Commute", "personal"),
+             Event("c2", "2026-12-09 17:30", "2026-12-09 18:00", "Commute", "personal"),
+             Event("c3", "2026-12-10 17:30", "2026-12-10 18:00", "Commute", "personal")]);
+        var runner = BeforeOnlyRunner(work, commute);
+
+        var first = await runner.RunOnceAsync(false, CancellationToken.None);
+        var second = await runner.RunOnceAsync(false, CancellationToken.None);
+
+        Assert.False(first.Skipped);
+        Assert.Equal(new RunResult(0, 0, 0, false, null), second);
+        Assert.Equal(3, work.Events.Count(e => e.Tag?.Side == BlockSide.Mirror));
     }
 
     [Fact]

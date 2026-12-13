@@ -381,7 +381,7 @@ public sealed class PaddingRunner(
 
     private sealed record Span(Instant Start, Instant End);
 
-    private static void CheckNotSelfFeed(
+    private void CheckNotSelfFeed(
         string key, IReadOnlyList<CalendarEvent> events, ILookup<Span, ExistingBlock> blocksBySpan)
     {
         var matches = events
@@ -395,13 +395,17 @@ public sealed class PaddingRunner(
         }
     }
 
-    private static bool IsCopyOfBlock(string key, CalendarEvent e, ILookup<Span, ExistingBlock> blocksBySpan) =>
+    private bool IsCopyOfBlock(string key, CalendarEvent e, ILookup<Span, ExistingBlock> blocksBySpan) =>
         blocksBySpan[new Span(e.Start, e.End)].Any(b => LooksLikeCopy(key, e, b));
 
-    private static bool LooksLikeCopy(string key, CalendarEvent e, ExistingBlock block) =>
+    // True when e has the span of a block that is not its own mirror and has the block's subject. A copy of a day full block
+    // may have any title, and a copy of a before or after block may also have no title or another block subject.
+    private bool LooksLikeCopy(string key, CalendarEvent e, ExistingBlock block) =>
         block.Tag != BlockTag.For(key, e.Id, BlockSide.Mirror)
-        && (block.Tag.Side is BlockSide.Before or BlockSide.After or BlockSide.DayFull
-            || string.Equals(e.Title, block.Subject, StringComparison.Ordinal));
+        && (block.Tag.Side is BlockSide.DayFull
+            || string.Equals(e.Title, block.Subject, StringComparison.Ordinal)
+            || (block.Tag.Side is BlockSide.Before or BlockSide.After
+                && (string.IsNullOrWhiteSpace(e.Title) || BlockPlanner.IsBlockSubject(e.Title, settings))));
 
     private RunResult Skip(string reason, IReadOnlyList<CalendarError>? calendarErrors = null)
     {
