@@ -7,6 +7,10 @@ public static class Constants
     public const string DefaultSettingsPath = "./settings.yaml";
     public const string SettingsWriterHeader = "# Written by the calendar padding settings window.";
     public const string SettingsBackupExtension = ".bak";
+    public const string ConnectionSetting = "connection";
+    public const string MicrosoftClientIdSetting = "microsoftClientId";
+    public const string MicrosoftTenantSetting = "microsoftTenant";
+    public const string GoogleClientIdSetting = "googleClientId";
     public const string SettingsNewLine = "\n";
     public const char LineFeed = '\n';
     public const char CarriageReturn = '\r';

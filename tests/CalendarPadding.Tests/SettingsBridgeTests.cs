@@ -375,6 +375,35 @@ public sealed class SettingsBridgeTests : IDisposable
         Assert.Equal(
             File.GetLastWriteTimeUtc(SettingsPath).Ticks.ToString(System.Globalization.CultureInfo.InvariantCulture),
             Text(reply, "lastWrite"));
+        Assert.Equal(0, _service.Stops);
+    }
+
+    [Fact]
+    public async Task StartFromDefaults_StopsTheRunningServiceFirst()
+    {
+        File.WriteAllText(SettingsPath, "timeZone: [broken\n");
+        _service.Running = true;
+
+        var reply = await Send(Bridge(), """{"id":15,"type":"startFromDefaults"}""");
+
+        AssertOk(reply, 15);
+        Assert.True(Flag(reply, "saved"));
+        Assert.Equal(1, _service.Stops);
+        Assert.False(_service.Running);
+    }
+
+    [Fact]
+    public async Task StartFromDefaults_ServiceDoesNotStop_LeavesTheFile()
+    {
+        File.WriteAllText(SettingsPath, "timeZone: [broken\n");
+        _service.Running = true;
+        _service.StopWorks = false;
+
+        var reply = await Send(Bridge(), """{"id":16,"type":"startFromDefaults"}""");
+
+        AssertError(reply, 16, BridgeConstants.DefaultsNotWritten);
+        Assert.Equal("timeZone: [broken\n", File.ReadAllText(SettingsPath));
+        Assert.False(File.Exists(SettingsPath + ".bak"));
     }
 
     [Fact]

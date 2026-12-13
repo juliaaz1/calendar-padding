@@ -61,6 +61,7 @@ public static class BridgeConstants
     public const string StopBeforeRemoving =
         "Calendar padding is running in the background and would add the blocks back. Stop it first.";
     public const string StopFailed = "Calendar padding could not be stopped.";
+    public const string DefaultsNotWritten = "Calendar padding could not be stopped, so your settings file was left as it is.";
     public const string RemovingBlocks = "Removing blocks. Try again when it finishes.";
     public const string BackgroundOnFailed = "Could not turn on running in the background: {0}";
     public const string BackgroundOffFailed = "Could not turn off running in the background: {0}";

@@ -568,13 +568,16 @@
     async function startFromDefaults() {
         const go = await D.ask({
             title: 'Start from the defaults?',
-            text: 'Your current settings file is kept as settings.yaml.bak, replacing any older copy with that name.',
+            text: 'Your padding rules, busy days and calendars go back to the defaults. The app IDs under Connection are kept when they can still be read. '
+                + 'If calendar padding is running, it is stopped first. '
+                + 'Your current settings file is kept as settings.yaml.bak, replacing any older copy with that name.',
             confirm: 'Start from the defaults'
         });
         if (!go) {
             return;
         }
         const reply = await B.request('startFromDefaults');
+        refreshStatus();
         if (!reply.ok) {
             state.loadErrors = [{ path: '', message: reply.error }];
             render();
@@ -590,6 +593,7 @@
         render('nav-rules');
         setNotice('Started from the defaults. Your old file is kept as settings.yaml.bak.');
         refreshSignedIn();
+        refreshBackground();
     }
 
     // Reads the sign-ins again when the last check time or signedInSinceCheck changed.

@@ -5,6 +5,7 @@ using NodaTime;
 using NodaTime.TimeZones;
 using YamlDotNet.Core;
 using YamlDotNet.Core.Tokens;
+using YamlDotNet.RepresentationModel;
 
 namespace CalendarPadding.Settings;
 
@@ -100,9 +101,61 @@ internal static class SettingsFile
         string path, SettingsDocument doc, long expectedLastWrite, Action<Stream, byte[]> write, Action<TimeSpan>? waitBeforeRetry = null) =>
         Write(path, doc, expectedLastWrite, replaceBackup: false, write, waitBeforeRetry ?? Thread.Sleep);
 
-    // Writes the defaults whatever the file holds now, keeping the current file as the backup.
-    public static SettingsSaveResult StartFromDefaults(string path) =>
-        Write(path, Defaults(), expectedLastWrite: null, replaceBackup: true, WriteAll, Thread.Sleep);
+    // Writes the defaults whatever the file holds now, keeping the current file as the backup. The connection settings are
+    // kept when they can still be read.
+    public static SettingsSaveResult StartFromDefaults(string path)
+    {
+        var defaults = Defaults();
+        defaults.Connection = ConnectionOrNull(path);
+        return Write(path, defaults, expectedLastWrite: null, replaceBackup: true, WriteAll, Thread.Sleep);
+    }
+
+    // The connection settings of the file at path, read as a document or, when that fails, from the YAML tree.
+    private static ConnectionDto? ConnectionOrNull(string path)
+    {
+        string text;
+        try
+        {
+            text = SettingsLoader.ReadText(path);
+        }
+        catch (SettingsException)
+        {
+            return null;
+        }
+        try
+        {
+            return SettingsLoader.ReadDto(text).Connection;
+        }
+        catch (Exception ex) when (ex is YamlException or InvalidOperationException)
+        {
+        }
+        var stream = new YamlStream();
+        try
+        {
+            stream.Load(new StringReader(text));
+        }
+        catch (Exception ex) when (ex is YamlException or InvalidOperationException)
+        {
+            return null;
+        }
+        if (stream.Documents.FirstOrDefault()?.RootNode is not YamlMappingNode root
+            || !root.Children.TryGetValue(new YamlScalarNode(Constants.ConnectionSetting), out var node)
+            || node is not YamlMappingNode connection)
+        {
+            return null;
+        }
+        return new ConnectionDto
+        {
+            MicrosoftClientId = ScalarOrNull(connection, Constants.MicrosoftClientIdSetting),
+            MicrosoftTenant = ScalarOrNull(connection, Constants.MicrosoftTenantSetting),
+            GoogleClientId = ScalarOrNull(connection, Constants.GoogleClientIdSetting)
+        };
+    }
+
+    private static string? ScalarOrNull(YamlMappingNode mapping, string key) =>
+        mapping.Children.TryGetValue(new YamlScalarNode(key), out var value) && value is YamlScalarNode { Value: { Length: > 0 } text }
+            ? text
+            : null;
 
     internal static long LastWriteOf(string path) => File.Exists(path) ? File.GetLastWriteTimeUtc(path).Ticks : 0;
 

@@ -444,6 +444,40 @@ public sealed class SettingsFileTests : IDisposable
         Assert.Empty(SettingsFile.Open(_path).Errors);
     }
 
+    [Theory]
+    [InlineData("timeZone: Mars/Base\nrules:\n  - titleContains: Gym\n")]
+    [InlineData("timeZone: America/Chicago\nhorizonDays: [1]\nrules:\n  - titleContains: Gym\n")]
+    [InlineData("timeZone: !!int America/Chicago\nrules:\n  - titleContains: Gym\n")]
+    public void StartFromDefaults_KeepsTheConnection_AndDropsTheRest(string start)
+    {
+        File.WriteAllText(_path, start
+            + "connection:\n  microsoftClientId: ms-app\n  microsoftTenant: consumers\n  googleClientId: google-app\n");
+
+        var result = SettingsFile.StartFromDefaults(_path);
+
+        Assert.True(result.Saved);
+        var document = SettingsFile.Open(_path).Document!;
+        Assert.Equal("ms-app", document.Connection?.MicrosoftClientId);
+        Assert.Equal("consumers", document.Connection?.MicrosoftTenant);
+        Assert.Equal("google-app", document.Connection?.GoogleClientId);
+        Assert.Null(document.Rules);
+        Assert.Equal(DateTimeZoneProviders.Tzdb.GetSystemDefault().Id, document.TimeZone);
+    }
+
+    [Theory]
+    [InlineData("timeZone: [America/Chicago\nconnection:\n  microsoftClientId: ms-app\n")]
+    [InlineData("timeZone: America/Chicago\nconnection: ms-app\n")]
+    [InlineData("- a list\n")]
+    public void StartFromDefaults_ConnectionCannotBeRead_WritesNone(string start)
+    {
+        File.WriteAllText(_path, start);
+
+        var result = SettingsFile.StartFromDefaults(_path);
+
+        Assert.True(result.Saved);
+        Assert.Null(SettingsFile.Open(_path).Document!.Connection);
+    }
+
     private sealed class WindowsFactAttribute : FactAttribute
     {
         public WindowsFactAttribute()
