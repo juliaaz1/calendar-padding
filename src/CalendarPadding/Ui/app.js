@@ -893,9 +893,6 @@
         const files = !!e.dataTransfer && Array.prototype.indexOf.call(e.dataTransfer.types || [], 'Files') >= 0;
         if (files || !D.isTextInput(e.target)) {
             e.preventDefault();
-            if (e.dataTransfer) {
-                e.dataTransfer.dropEffect = 'none';
-            }
         }
     }
 
