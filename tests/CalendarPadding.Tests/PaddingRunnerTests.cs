@@ -588,7 +588,7 @@ public sealed class PaddingRunnerTests
         Assert.Equal(600, work.Calls.Count);
     }
 
-    private const string RepeatMessage = "Blocks created on the last run were not found again; stopping to avoid duplicates.";
+    private const string RepeatMessage = "Blocks created on the last run were not found again; stopping to avoid duplicates. If you deleted them yourself, restart calendar padding (Stop, then Start in the settings window).";
 
     [Fact]
     public async Task RunPoll_BlocksFoundAgain_KeepsRunning()

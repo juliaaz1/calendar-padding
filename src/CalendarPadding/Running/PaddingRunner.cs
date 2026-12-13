@@ -384,7 +384,7 @@ public sealed class PaddingRunner(
         if (collapsed)
         {
             throw new PaddingConfigurationException(
-                "Blocks created on the last run were not found again; stopping to avoid duplicates.");
+                "Blocks created on the last run were not found again; stopping to avoid duplicates. If you deleted them yourself, restart calendar padding (Stop, then Start in the settings window).");
         }
         foreach (var block in plan.Create.Where(c => _history.RecreatedLastPoll.Contains(c.Tag)))
         {

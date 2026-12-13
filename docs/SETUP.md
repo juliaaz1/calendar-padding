@@ -744,7 +744,7 @@ In `run` mode, the service checks that it can see the blocks it created on the p
 
 - If a block it created on the previous run is missing (for example, you deleted it), it puts the block back once and logs a warning with the number of blocks.
 - If a block it put back that way is missing again on the next run, it stops putting that one block back until the program restarts, logs `Block <subject> at <time> was removed twice after it was created, so it is not created again until the service restarts` once, and keeps writing the other blocks.
-- If it suddenly sees none of its blocks after seeing three or more and would create three or more, it writes nothing and logs `Blocks created on the last run were not found again; stopping to avoid duplicates.`
+- If it suddenly sees none of its blocks after seeing three or more and would create three or more, it writes nothing and logs `Blocks created on the last run were not found again; stopping to avoid duplicates. If you deleted them yourself, restart calendar padding (Stop, then Start in the settings window).`
 
 After that error, the `run` process keeps logging it at each poll and writes nothing until the missing blocks are found again or you restart the program. Saving settings or signing in a calendar does not reset this. Before you restart, run `dry-run`. Restart only if the blocks it would create are not already in your calendar. If they are already there, the service can't see its own blocks, and a restart would add a copy of each one.
 
