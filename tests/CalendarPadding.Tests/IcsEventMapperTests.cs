@@ -215,6 +215,39 @@ public sealed class IcsEventMapperTests
     }
 
     [Fact]
+    public void Map_BrokenCalendarLine_ReadsTheEvents()
+    {
+        var text = Calendar(GoodEvent).Replace("PRODID", "X-WR-CALDESC:Line one\r\nline two\r\nPRODID");
+
+        var read = IcsEventMapper.Map(text, "ics1", Week, Zone);
+
+        Assert.True(read.Complete);
+        Assert.Equal("good-2@example.com", Assert.Single(read.Events).Id);
+    }
+
+    [Fact]
+    public void Map_TextAfterTheCalendar_ReadsTheEvents()
+    {
+        var read = IcsEventMapper.Map(Calendar(GoodEvent) + "Thanks for subscribing\r\n", "ics1", Week, Zone);
+
+        Assert.True(read.Complete);
+        Assert.Equal("good-2@example.com", Assert.Single(read.Events).Id);
+    }
+
+    [Fact]
+    public void Map_BrokenTimeZone_ReadsTheOtherEvents()
+    {
+        const string brokenZone =
+            "BEGIN:VTIMEZONE\r\nTZID:Customized Time Zone\r\nX-NOTE:Line one\r\nline two\r\nBEGIN:STANDARD\r\nDTSTART:16010101T000000\r\n"
+            + "TZOFFSETFROM:+0530\r\nTZOFFSETTO:+0530\r\nEND:STANDARD\r\nEND:VTIMEZONE\r\n";
+
+        var read = IcsEventMapper.Map(Calendar(brokenZone, GoodEvent), "ics1", Week, Zone);
+
+        Assert.True(read.Complete);
+        Assert.Equal("good-2@example.com", Assert.Single(read.Events).Id);
+    }
+
+    [Fact]
     public void Map_NoEventReadable_Throws()
     {
         Assert.Throws<InvalidDataException>(() => IcsEventMapper.Map(Calendar(NoUidEvent, NoUidEvent), "ics1", Week, Zone).Events);

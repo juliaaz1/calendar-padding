@@ -54,7 +54,8 @@ public static class IcsEventMapper
     // not be parsed.
     private sealed record LoadedCalendar(Ical.Net.Calendar Calendar, string Text, IReadOnlyList<string> UnreadableEvents);
 
-    // Loads the whole text, or when that fails, loads it again without the VEVENT blocks that fail to parse on their own.
+    // Loads the whole text, or when that fails, loads it again without the VEVENT and VTIMEZONE blocks that fail to parse on
+    // their own.
     private static LoadedCalendar Load(string icsText)
     {
         try
@@ -78,7 +79,8 @@ public static class IcsEventMapper
                         : string.Format(CultureInfo.InvariantCulture, Constants.IcsNoEventReadableFormat, parts.Events.Count),
                     e);
             }
-            var text = IcsComponentSplitter.Join(parts.Header, parts.Zones, readable);
+            var zones = parts.Zones.Where(block => CanLoad(IcsComponentSplitter.Join([], [block], []))).ToList();
+            var text = IcsComponentSplitter.Join(parts.Header, zones, readable);
             try
             {
                 return new LoadedCalendar(LoadCalendar(text), text, unreadable);
