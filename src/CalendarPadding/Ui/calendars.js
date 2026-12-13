@@ -12,6 +12,7 @@
         return h('div', null, [
             h('h1', { text: 'Calendars' }),
             h('p', { class: 'lead spaced', text: 'Padding goes on your work calendar. Events from your other calendars get padded too, and show there as Busy.' }),
+            s.signInsError ? h('p', { class: 'notice', text: 'Saved sign-ins can’t be read, so you can’t sign in here yet. ' + s.signInsError }) : null,
             D.errorSlot('extraCalendars'),
             h('div', { class: 'list' }, [workRow(ctx)].concat(calendars.map(function (_, i) { return calendarRow(ctx, i); }))),
             D.button({

@@ -50,6 +50,7 @@
         backgroundError: null,
         backgroundBusy: false,
         calendars: null,
+        signInsError: null,
         signingIn: null,
         rowNotes: {}
     };
@@ -206,6 +207,12 @@
     function renderAccount() {
         const status = doc.getElementById('account-status');
         const action = doc.getElementById('account-action');
+        if (state.signInsError) {
+            status.className = 'account-status bad';
+            status.textContent = 'Saved sign-ins can’t be read. See Calendars.';
+            action.textContent = '';
+            return;
+        }
         const work = (state.calendars || []).find(function (c) { return c.key === 'work'; });
         const view = L.signInView(work);
         status.className = 'account-status' + (view && view.ok ? ' ok' : view && view.button === 'signInAgain' ? ' bad' : '');
@@ -647,10 +654,8 @@
 
     async function refreshSignedIn() {
         const reply = await B.request('signedIn');
-        state.calendars = reply.ok ? reply.calendars : [];
-        if (!reply.ok) {
-            setNotice(reply.error);
-        }
+        state.calendars = reply.ok ? reply.calendars : null;
+        state.signInsError = reply.ok ? null : reply.error;
         renderAccount();
         if (state.section === 'calendars' && state.doc) {
             backgroundRender();
