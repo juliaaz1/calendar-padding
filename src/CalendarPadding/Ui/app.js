@@ -17,6 +17,7 @@
     const SAVED_NEEDS_FIX_TEXT = 'Saved. Calendar padding can’t use these settings until the ones marked in red are fixed.';
     const FIRST_RUN_TEXT = 'Add the Microsoft app ID under Calendars, Connection, then save.';
     const WHOLE_NUMBER = 'Enter a whole number.';
+    const BACKUP_EXTENSION = '.bak';
 
     const state = {
         section: 'rules',
@@ -289,12 +290,21 @@
         ]);
     }
 
+    function settingsPath() {
+        return (state.paths && state.paths.settingsFile) || 'settings.yaml';
+    }
+
+    // Where the settings file is copied before it is replaced.
+    function backupPath() {
+        return settingsPath() + BACKUP_EXTENSION;
+    }
+
     function banner() {
         if (state.exists) {
             return null;
         }
         return h('p', { class: 'notice' }, 'There’s no settings file yet, so these are the starting values. Save changes to create '
-            + ((state.paths && state.paths.settingsFile) || 'settings.yaml') + '.');
+            + settingsPath() + '.');
     }
 
     // Shown until a Microsoft app ID is saved or set on this computer.
@@ -319,12 +329,11 @@
 
     // Shown when the settings file can't be read. The loader's messages name the setting and line.
     function loadFailure() {
-        const path = (state.paths && state.paths.settingsFile) || 'settings.yaml';
         return h('div', null, [
             h('h1', { class: 'spaced', text: 'Your settings file has problems' }),
-            h('p', { class: 'lead', text: 'Calendar padding couldn’t read ' + path + ':' }),
+            h('p', { class: 'lead', text: 'Calendar padding couldn’t read ' + settingsPath() + ':' }),
             h('ul', { class: 'problem-list' }, state.loadErrors.map(function (e) { return h('li', { text: e.message }); })),
-            h('p', { class: 'lead', text: 'Fix the file in a text editor and choose Try again, or start from the defaults. Starting from the defaults keeps your current file as settings.yaml.bak next to it.' }),
+            h('p', { class: 'lead', text: 'Fix the file in a text editor and choose Try again, or start from the defaults. Starting from the defaults keeps your current file as ' + backupPath() + '.' }),
             h('div', { class: 'button-line' }, [
                 D.button({ text: 'Start from the defaults', kind: 'primary', key: 'start-defaults', onclick: startFromDefaults }),
                 D.button({ text: 'Try again', key: 'try-again', onclick: reload })
@@ -604,7 +613,7 @@
             title: 'Start from the defaults?',
             text: 'Your padding rules, busy days and calendars go back to the defaults. The app IDs under Connection are kept when they can still be read. '
                 + 'If calendar padding is running, it is stopped first. '
-                + 'Your current settings file is kept as settings.yaml.bak, replacing any older copy with that name.',
+                + 'Your current settings file is kept as ' + backupPath() + ', replacing any older copy with that name.',
             confirm: 'Start from the defaults'
         });
         if (!go) {
@@ -625,7 +634,7 @@
         applyOpen(reply);
         state.section = 'rules';
         render('nav-rules');
-        setNotice('Started from the defaults. Your old file is kept as settings.yaml.bak.');
+        setNotice('Started from the defaults. Your old file is kept as ' + backupPath() + '.');
         refreshSignedIn();
         refreshBackground();
     }
