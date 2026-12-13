@@ -631,6 +631,23 @@ public sealed class SettingsLoaderTests
         Assert.Contains("Unknown setting 'microsoftClientSecret'", Assert.Single(ex.Errors));
     }
 
+    [Fact]
+    public void Load_EmptyRuleItem_NamesTheRule()
+    {
+        var ex = Assert.Throws<SettingsException>(() => LoadText("timeZone: America/Chicago\nrules:\n  -\n"));
+
+        Assert.Equal(
+            ["rules[0] needs one of titleContains, categoryEquals, locationContains or meetings: true."], ex.Errors);
+    }
+
+    [Fact]
+    public void Load_EmptyExtraCalendarItem_SaysItHasNoKey()
+    {
+        var ex = Assert.Throws<SettingsException>(() => LoadText("timeZone: America/Chicago\nextraCalendars:\n  -\n"));
+
+        Assert.Contains("An extra calendar has no key.", ex.Errors);
+    }
+
     private static PaddingSettings LoadText(string yaml)
     {
         var path = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N") + ".yaml");

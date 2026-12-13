@@ -65,6 +65,10 @@ if (command == Constants.CommandRun && args.Contains(BackgroundConstants.HiddenF
     HiddenLaunch.Start(exePath, [Constants.CommandRun]);
     return Constants.ExitOk;
 }
+if (command == Constants.CommandRun && args.Contains(BackgroundConstants.HiddenFlag) && !OperatingSystem.IsWindows())
+{
+    UnixSession.Detach();
+}
 
 var dataDir = Environment.GetEnvironmentVariable(Constants.DataDirEnv) ?? Constants.DefaultDataDir;
 using var loggerFactory = LoggerFactory.Create(b =>
@@ -147,7 +151,7 @@ try
 
     if (command == Constants.CommandRun)
     {
-        using var instance = SingleInstance.TryAcquire(dataDir);
+        using var instance = ServiceLock.Acquire(dataDir, dir => SingleInstance.TryAcquire(dir), Thread.Sleep);
         if (instance is null)
         {
             programLogger.LogError(BackgroundConstants.AlreadyRunningMessage);
@@ -166,7 +170,8 @@ try
                 return new StatusReportingRunner(
                     built, dataDir, s.PollMinutes, SystemClock.Instance, programLogger, skipped, () => settingsStatus.Current);
             },
-            SettingsLoader.Load, SettingsPath(), programLogger, (span, token) => Task.Delay(span, token), signInCheck.IsSignedIn,
+            SettingsLoader.Load, SettingsPath(), programLogger,
+            new PollWait(() => DateTime.UtcNow, (span, token) => Task.Delay(span, token)).WaitAsync, signInCheck.IsSignedIn,
             settingsStatus.Report);
         await loop.RunAsync(cts.Token);
         return Constants.ExitOk;

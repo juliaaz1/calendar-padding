@@ -98,11 +98,18 @@ public sealed class BackgroundStartTests : IDisposable
               <string>{{Path.GetDirectoryName(exe)}}</string>
               <key>RunAtLoad</key>
               <true/>
+              <key>KeepAlive</key>
+              <dict>
+                <key>SuccessfulExit</key>
+                <false/>
+              </dict>
+              <key>ThrottleInterval</key>
+              <integer>60</integer>
             </dict>
             </plist>
 
             """;
-        Assert.Equal(expected, File.ReadAllText(plistPath));
+        Assert.Equal(expected.ReplaceLineEndings("\n"), File.ReadAllText(plistPath));
         Assert.Equal([$"launchctl bootout gui/501 {plistPath}", $"launchctl bootstrap gui/501 {plistPath}"], runner.Calls);
         Assert.True(start.IsEnabled());
     }
@@ -152,13 +159,14 @@ public sealed class BackgroundStartTests : IDisposable
             ExecStart="{{exe.Replace("\\", "\\\\")}}" run
             WorkingDirectory={{Path.GetDirectoryName(exe)}}
             Restart=on-failure
-            RestartPreventExitStatus=1 2
+            RestartSec=60
+            RestartPreventExitStatus=1
 
             [Install]
             WantedBy=default.target
 
             """;
-        Assert.Equal(expected, File.ReadAllText(unitPath));
+        Assert.Equal(expected.ReplaceLineEndings("\n"), File.ReadAllText(unitPath));
         Assert.Equal(
             ["systemctl --user daemon-reload", "systemctl --user enable calendar-padding.service", "systemctl --user restart calendar-padding.service"],
             runner.Calls);
@@ -215,7 +223,7 @@ public sealed class BackgroundStartTests : IDisposable
         var text = File.ReadAllText(Path.Combine(_home, ".config", "systemd", "user", "calendar-padding.service"));
         Assert.Contains("a%%b", text);
         Assert.Contains("c$$d\\\"e", text);
-        Assert.Contains("RestartPreventExitStatus=1 2", text);
+        Assert.Contains("RestartPreventExitStatus=1", text);
     }
 
     [Fact]
@@ -304,5 +312,183 @@ public sealed class BackgroundStartTests : IDisposable
 
         Assert.NotNull(entry);
         Assert.Null(entry.ExePath);
+    }
+
+    private static readonly Dictionary<string, string> AwkwardValues = new()
+    {
+        ["PAD_SETTINGS"] = "/Users/me/My Files/settings.yaml",
+        ["XML_CHARS"] = "a & b < c > d \" e ' f",
+        ["SHELL_CHARS"] = "back\\slash \"quote\" `tick` $HOME ${X} 100%",
+        ["LINES"] = "one\ntwo\r\nthree",
+        ["OTHER_BREAKS"] = string.Join("x", (char)0x85, (char)0x2028, (char)0x2029),
+        ["SPACES"] = "  padded  ",
+        ["EMPTY_LOOKING"] = "#not a comment"
+    };
+
+    [Fact]
+    public void Mac_Plist_WritesTheVariablesInEnvironmentVariables()
+    {
+        var text = MacBackgroundStart.PlistText(
+            "/opt/calendar-padding", new Dictionary<string, string> { ["PAD_SETTINGS"] = "/a/settings.yaml", ["FAMILY_URL"] = "https://x?a=1&b=2" });
+
+        Assert.Contains(
+            "  <key>EnvironmentVariables</key>\n  <dict>\n"
+            + "    <key>FAMILY_URL</key>\n    <string>https://x?a=1&amp;b=2</string>\n"
+            + "    <key>PAD_SETTINGS</key>\n    <string>/a/settings.yaml</string>\n"
+            + "  </dict>\n  <key>RunAtLoad</key>",
+            text);
+    }
+
+    [Fact]
+    public void Mac_Plist_NoVariables_HasNoEnvironmentVariables()
+    {
+        Assert.DoesNotContain("EnvironmentVariables", MacBackgroundStart.PlistText("/opt/calendar-padding", new Dictionary<string, string>()));
+    }
+
+    [Fact]
+    public void Mac_Read_GivesTheVariablesBackThroughTheEscapes()
+    {
+        var start = new MacBackgroundStart(_home, () => 501, new FakeRunner());
+
+        start.Enable("/opt/calendar-padding", AwkwardValues);
+
+        Assert.Equal(AwkwardValues, start.Read()!.Environment);
+    }
+
+    [Fact]
+    public void Mac_Enable_VariableWithCharacterXmlCannotHold_RefusesNamingIt()
+    {
+        var start = new MacBackgroundStart(_home, () => 501, new FakeRunner());
+
+        var ex = Assert.Throws<PaddingConfigurationException>(
+            () => start.Enable("/opt/calendar-padding", new Dictionary<string, string> { ["BAD_ONE"] = "a\u0001b" }));
+
+        Assert.Contains("BAD_ONE", ex.Message);
+        Assert.False(start.IsEnabled());
+    }
+
+    [Fact]
+    public void Mac_Enable_WritesThePlistForThisUserOnly()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+        var start = new MacBackgroundStart(_home, () => 501, new FakeRunner());
+
+        start.Enable("/opt/calendar-padding", AwkwardValues);
+
+        var plist = Path.Combine(_home, "Library", "LaunchAgents", "io.github.juliaaz1.calendar-padding.plist");
+        Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, File.GetUnixFileMode(plist));
+    }
+
+    [Fact]
+    public void Mac_StartNow_KickstartsTheJob()
+    {
+        var runner = new FakeRunner();
+
+        new MacBackgroundStart(_home, () => 501, runner).StartNow();
+
+        Assert.Equal(["launchctl kickstart gui/501/io.github.juliaaz1.calendar-padding"], runner.Calls);
+    }
+
+    [Fact]
+    public void Mac_StartNow_JobNotLoaded_LoadsIt()
+    {
+        var runner = new FakeRunner { FailOn = "kickstart" };
+
+        new MacBackgroundStart(_home, () => 501, runner).StartNow();
+
+        var plist = Path.Combine(_home, "Library", "LaunchAgents", "io.github.juliaaz1.calendar-padding.plist");
+        Assert.Equal($"launchctl bootstrap gui/501 {plist}", runner.Calls[1]);
+    }
+
+    [Fact]
+    public void Linux_EnvironmentFile_EscapesInsideDoubleQuotes()
+    {
+        var text = LinuxBackgroundStart.EnvironmentFileText(
+            new Dictionary<string, string> { ["B"] = "a\\b \"c\" `d` $e %f", ["A"] = "plain" });
+
+        Assert.EndsWith("A=\"plain\"\nB=\"a\\\\b \\\"c\\\" \\`d\\` \\$e %f\"\n", text);
+        Assert.StartsWith("#", text);
+    }
+
+    [Fact]
+    public void Linux_EnvironmentFile_ReadsBackEveryValue()
+    {
+        Assert.Equal(AwkwardValues, LinuxBackgroundStart.ParseEnvironmentFile(LinuxBackgroundStart.EnvironmentFileText(AwkwardValues)));
+    }
+
+    [Fact]
+    public void Linux_ParseEnvironmentFile_ReadsPlainValuesAndSkipsComments()
+    {
+        var values = LinuxBackgroundStart.ParseEnvironmentFile("# note\n\nA=one two \nB = \"x\\ny\"\nnot an assignment\n");
+
+        Assert.Equal(new Dictionary<string, string> { ["A"] = "one two", ["B"] = "x\\ny" }, values);
+    }
+
+    [Fact]
+    public void Linux_Unit_PointsAtTheEnvironmentFileWithPercentEscaped()
+    {
+        var text = LinuxBackgroundStart.UnitText("/opt/calendar-padding", "/home/me/100%/calendar-padding.env");
+
+        Assert.Contains("\nEnvironmentFile=/home/me/100%%/calendar-padding.env\nRestart=on-failure\n", text);
+    }
+
+    [Fact]
+    public void Linux_Enable_WritesTheVariablesNextToTheUnitAndReadsThemBack()
+    {
+        var start = new LinuxBackgroundStart(_home, new FakeRunner());
+
+        start.Enable("/opt/calendar-padding", AwkwardValues);
+
+        var folder = Path.Combine(_home, ".config", "systemd", "user");
+        Assert.True(File.Exists(Path.Combine(folder, "calendar-padding.env")));
+        Assert.Contains("EnvironmentFile=", File.ReadAllText(Path.Combine(folder, "calendar-padding.service")));
+        Assert.Equal(AwkwardValues, start.Read()!.Environment);
+        if (!OperatingSystem.IsWindows())
+        {
+            Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, File.GetUnixFileMode(Path.Combine(folder, "calendar-padding.env")));
+        }
+    }
+
+    [Fact]
+    public void Linux_Disable_RemovesTheEnvironmentFile()
+    {
+        var start = new LinuxBackgroundStart(_home, new FakeRunner());
+        start.Enable("/opt/calendar-padding", AwkwardValues);
+
+        start.Disable();
+
+        Assert.False(File.Exists(Path.Combine(_home, ".config", "systemd", "user", "calendar-padding.env")));
+    }
+
+    [Fact]
+    public void Linux_Enable_NoVariables_HasNoEnvironmentFile()
+    {
+        var start = new LinuxBackgroundStart(_home, new FakeRunner());
+        start.Enable("/opt/calendar-padding", AwkwardValues);
+
+        start.Enable("/opt/calendar-padding");
+
+        Assert.False(File.Exists(Path.Combine(_home, ".config", "systemd", "user", "calendar-padding.env")));
+        Assert.Null(start.Read()!.Environment);
+    }
+
+    [Fact]
+    public void Linux_StartNow_StartsTheUnit()
+    {
+        var runner = new FakeRunner();
+
+        new LinuxBackgroundStart(_home, runner).StartNow();
+
+        Assert.Equal(["systemctl --user start calendar-padding.service"], runner.Calls);
+    }
+
+    [Fact]
+    public void Windows_StartNow_IsNotSupported()
+    {
+        Assert.Throws<PlatformNotSupportedException>(() => new WindowsBackgroundStart(new FakeRunKey()).StartNow());
+        Assert.False(new WindowsBackgroundStart(new FakeRunKey()).CarriesEnvironment);
     }
 }

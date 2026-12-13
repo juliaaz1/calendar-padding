@@ -4,27 +4,36 @@ using System.Security;
 using System.Text;
 using System.Xml;
 using System.Xml.Linq;
+using CalendarPadding.Security;
 using Microsoft.Win32;
 
 namespace CalendarPadding.Running;
 
 // The sign-in entry that starts the service. ExePath is the program it starts, or null when the entry can't be read.
-public sealed record BackgroundEntry(string? ExePath);
+// Environment holds the variables the entry gives the service, or is null when the entry gives none.
+public sealed record BackgroundEntry(string? ExePath, IReadOnlyDictionary<string, string>? Environment = null);
 
 public interface IBackgroundStart
 {
     // True when turning the entry on or off also starts or stops the service.
     bool StartsAndStops { get; }
 
+    // True when the entry gives the service the variables passed to Enable. False when the service gets the user's saved variables.
+    bool CarriesEnvironment { get; }
+
     // The entry, or null when there is none.
     BackgroundEntry? Read();
 
     bool IsEnabled();
 
-    // Writes the entry for exePath, replacing an entry for another copy.
-    void Enable(string exePath);
+    // Writes the entry for exePath, replacing an entry for another copy. Where CarriesEnvironment is true, the entry gives
+    // the service the environment variables in environment.
+    void Enable(string exePath, IReadOnlyDictionary<string, string>? environment = null);
 
     void Disable();
+
+    // Starts the service through the entry. Only where StartsAndStops is true.
+    void StartNow();
 }
 
 public interface IRunKey
@@ -57,9 +66,22 @@ public static class BackgroundStart
     private static extern uint GetUserId();
 }
 
+// The environment variables saved for the Windows user and the computer, which a program started at sign-in gets.
+public static class SavedEnvironment
+{
+    // The user's saved value, else the computer's. Elsewhere, this process's value.
+    public static string? Get(string name) =>
+        OperatingSystem.IsWindows()
+            ? Environment.GetEnvironmentVariable(name, EnvironmentVariableTarget.User)
+                ?? Environment.GetEnvironmentVariable(name, EnvironmentVariableTarget.Machine)
+            : Environment.GetEnvironmentVariable(name);
+}
+
 public sealed class WindowsBackgroundStart(IRunKey runKey) : IBackgroundStart
 {
     public bool StartsAndStops => false;
+
+    public bool CarriesEnvironment => false;
 
     public BackgroundEntry? Read()
     {
@@ -69,12 +91,14 @@ public sealed class WindowsBackgroundStart(IRunKey runKey) : IBackgroundStart
 
     public bool IsEnabled() => Read() is not null;
 
-    public void Enable(string exePath) =>
+    public void Enable(string exePath, IReadOnlyDictionary<string, string>? environment = null) =>
         runKey.Set(
             BackgroundConstants.RunKeyValueName,
             string.Format(BackgroundConstants.RunKeyCommandFormat, exePath, Constants.CommandRun, BackgroundConstants.HiddenFlag));
 
     public void Disable() => runKey.Delete(BackgroundConstants.RunKeyValueName);
+
+    public void StartNow() => throw new PlatformNotSupportedException();
 
     // The program in a Run command line: the quoted first part, or the text up to the first space.
     internal static string? ExePathOf(string command)
@@ -100,6 +124,8 @@ public sealed class MacBackgroundStart(string homeDir, Func<int> userId, IComman
 
     public bool StartsAndStops => true;
 
+    public bool CarriesEnvironment => true;
+
     public BackgroundEntry? Read()
     {
         string text;
@@ -111,21 +137,17 @@ public sealed class MacBackgroundStart(string homeDir, Func<int> userId, IComman
         {
             return null;
         }
-        return new BackgroundEntry(ExePathOf(text));
+        var root = RootDict(text);
+        return new BackgroundEntry(ExePathOf(root), EnvironmentOf(root));
     }
 
     public bool IsEnabled() => File.Exists(PlistPath);
 
-    public void Enable(string exePath)
+    // Writes the LaunchAgent readable only by this user, since its variables can hold passwords.
+    public void Enable(string exePath, IReadOnlyDictionary<string, string>? environment = null)
     {
-        Directory.CreateDirectory(Path.GetDirectoryName(PlistPath)!);
-        File.WriteAllText(
-            PlistPath,
-            string.Format(
-                BackgroundConstants.PlistFormat,
-                BackgroundConstants.LaunchAgentLabel,
-                SecurityElement.Escape(exePath),
-                SecurityElement.Escape(Path.GetDirectoryName(exePath))));
+        var text = PlistText(exePath, environment ?? new Dictionary<string, string>());
+        PrivateFiles.WriteAtomically(PlistPath, stream => stream.Write(Encoding.UTF8.GetBytes(text)));
         BootOut();
         runner.Run(BackgroundConstants.LaunchctlCommand, [BackgroundConstants.LaunchctlBootstrap, Domain, PlistPath]);
     }
@@ -146,24 +168,103 @@ public sealed class MacBackgroundStart(string homeDir, Func<int> userId, IComman
         }
     }
 
-    // The first ProgramArguments entry of a LaunchAgent, or null when the text isn't such a plist.
-    internal static string? ExePathOf(string plist)
+    // Starts the loaded job, or loads it when launchd doesn't have it, which starts it.
+    public void StartNow()
     {
-        XDocument document;
+        try
+        {
+            runner.Run(
+                BackgroundConstants.LaunchctlCommand,
+                [BackgroundConstants.LaunchctlKickstart, Domain + BackgroundConstants.LaunchctlServiceSeparator + BackgroundConstants.LaunchAgentLabel]);
+        }
+        catch (InvalidOperationException)
+        {
+            runner.Run(BackgroundConstants.LaunchctlCommand, [BackgroundConstants.LaunchctlBootstrap, Domain, PlistPath]);
+        }
+    }
+
+    // The format's line endings become line feeds. The values are written as they are.
+    internal static string PlistText(string exePath, IReadOnlyDictionary<string, string> environment) =>
+        string.Format(
+            BackgroundConstants.PlistFormat.ReplaceLineEndings(BackgroundConstants.EntryNewLine),
+            BackgroundConstants.LaunchAgentLabel,
+            XmlText(exePath),
+            XmlText(Path.GetDirectoryName(exePath) ?? string.Empty),
+            EnvironmentBlock(environment));
+
+    // The first ProgramArguments entry of a LaunchAgent, or null when the text isn't such a plist.
+    internal static string? ExePathOf(string plist) => ExePathOf(RootDict(plist));
+
+    private static string? ExePathOf(XElement? root)
+    {
+        var array = ValueOf(root, BackgroundConstants.PlistProgramArguments);
+        return array?.Name == BackgroundConstants.PlistArray ? array.Element(BackgroundConstants.PlistString)?.Value : null;
+    }
+
+    // The EnvironmentVariables of a LaunchAgent, or null when it has none.
+    private static Dictionary<string, string>? EnvironmentOf(XElement? root)
+    {
+        var dict = ValueOf(root, BackgroundConstants.PlistEnvironmentVariables);
+        if (dict?.Name != BackgroundConstants.PlistDict)
+        {
+            return null;
+        }
+        var values = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var key in dict.Elements(BackgroundConstants.PlistKey))
+        {
+            if (key.ElementsAfterSelf().FirstOrDefault() is { } value && value.Name == BackgroundConstants.PlistString)
+            {
+                values[key.Value] = value.Value;
+            }
+        }
+        return values;
+    }
+
+    // The element after the key named key in the plist's top dict.
+    private static XElement? ValueOf(XElement? root, string key) =>
+        root?.Elements(BackgroundConstants.PlistKey).FirstOrDefault(k => k.Value == key)?.ElementsAfterSelf().FirstOrDefault();
+
+    private static XElement? RootDict(string plist)
+    {
         try
         {
             using var reader = XmlReader.Create(
                 new StringReader(plist), new XmlReaderSettings { DtdProcessing = DtdProcessing.Ignore, XmlResolver = null });
-            document = XDocument.Load(reader);
+            return XDocument.Load(reader).Root?.Element(BackgroundConstants.PlistDict);
         }
         catch (XmlException)
         {
             return null;
         }
-        var key = document.Root?.Element(BackgroundConstants.PlistDict)?.Elements(BackgroundConstants.PlistKey)
-            .FirstOrDefault(k => k.Value == BackgroundConstants.PlistProgramArguments);
-        var array = key?.ElementsAfterSelf().FirstOrDefault();
-        return array?.Name == BackgroundConstants.PlistArray ? array.Element(BackgroundConstants.PlistString)?.Value : null;
+    }
+
+    private static string EnvironmentBlock(IReadOnlyDictionary<string, string> environment)
+    {
+        if (environment.Count == 0)
+        {
+            return string.Empty;
+        }
+        var block = new StringBuilder(BackgroundConstants.PlistEnvironmentStart);
+        foreach (var (name, value) in environment.OrderBy(v => v.Key, StringComparer.Ordinal))
+        {
+            block.Append(string.Format(BackgroundConstants.PlistEnvironmentItemFormat, XmlText(name), XmlText(value, name)));
+        }
+        return block.Append(BackgroundConstants.PlistEnvironmentEnd).ToString();
+    }
+
+    // Escapes text for an XML element. Carriage returns become character references so that reading keeps them.
+    private static string XmlText(string text, string? variable = null)
+    {
+        try
+        {
+            XmlConvert.VerifyXmlChars(text);
+        }
+        catch (XmlException)
+        {
+            throw new PaddingConfigurationException(
+                string.Format(BackgroundConstants.VariableNotStorable, variable ?? text));
+        }
+        return SecurityElement.Escape(text).Replace(BackgroundConstants.CarriageReturn, BackgroundConstants.CarriageReturnReference);
     }
 
     private void BootOut()
@@ -180,9 +281,15 @@ public sealed class MacBackgroundStart(string homeDir, Func<int> userId, IComman
 
 public sealed class LinuxBackgroundStart(string homeDir, ICommandRunner runner) : IBackgroundStart
 {
-    private string UnitPath => Path.Combine([homeDir, .. BackgroundConstants.SystemdUserFolder, BackgroundConstants.SystemdUnitName]);
+    private string UnitFolder => Path.Combine([homeDir, .. BackgroundConstants.SystemdUserFolder]);
+
+    private string UnitPath => Path.Combine(UnitFolder, BackgroundConstants.SystemdUnitName);
+
+    private string EnvironmentPath => Path.Combine(UnitFolder, BackgroundConstants.SystemdEnvironmentFileName);
 
     public bool StartsAndStops => true;
+
+    public bool CarriesEnvironment => true;
 
     public BackgroundEntry? Read()
     {
@@ -195,21 +302,30 @@ public sealed class LinuxBackgroundStart(string homeDir, ICommandRunner runner) 
         {
             return null;
         }
-        var execStart = lines.FirstOrDefault(l => l.StartsWith(BackgroundConstants.SystemdExecStartPrefix, StringComparison.Ordinal));
-        return new BackgroundEntry(execStart is null ? null : ExePathOf(execStart[BackgroundConstants.SystemdExecStartPrefix.Length..]));
+        var execStart = ValueOf(lines, BackgroundConstants.SystemdExecStartPrefix);
+        var environmentFile = ValueOf(lines, BackgroundConstants.SystemdEnvironmentFilePrefix);
+        return new BackgroundEntry(
+            execStart is null ? null : ExePathOf(execStart),
+            environmentFile is null ? null : ReadEnvironmentFile(Unescape(environmentFile.TrimStart(BackgroundConstants.OptionalFileMark))));
     }
 
     public bool IsEnabled() => File.Exists(UnitPath);
 
-    public void Enable(string exePath)
+    // Writes the variables to a file readable only by this user, since they can hold passwords, and points the unit at it.
+    public void Enable(string exePath, IReadOnlyDictionary<string, string>? environment = null)
     {
-        Directory.CreateDirectory(Path.GetDirectoryName(UnitPath)!);
-        File.WriteAllText(
-            UnitPath,
-            string.Format(
-                BackgroundConstants.UnitFormat,
-                EscapeExecStart(exePath),
-                Path.GetDirectoryName(exePath)!.Replace(BackgroundConstants.Percent, BackgroundConstants.EscapedPercent)));
+        Directory.CreateDirectory(UnitFolder);
+        var hasEnvironment = environment is { Count: > 0 };
+        if (hasEnvironment)
+        {
+            var text = EnvironmentFileText(environment!);
+            PrivateFiles.WriteAtomically(EnvironmentPath, stream => stream.Write(Encoding.UTF8.GetBytes(text)));
+        }
+        else
+        {
+            File.Delete(EnvironmentPath);
+        }
+        File.WriteAllText(UnitPath, UnitText(exePath, hasEnvironment ? EnvironmentPath : null));
         Systemctl(BackgroundConstants.SystemctlDaemonReload);
         Systemctl(BackgroundConstants.SystemctlEnable, BackgroundConstants.SystemdUnitName);
         Systemctl(BackgroundConstants.SystemctlRestart, BackgroundConstants.SystemdUnitName);
@@ -223,10 +339,112 @@ public sealed class LinuxBackgroundStart(string homeDir, ICommandRunner runner) 
         }
         Systemctl(BackgroundConstants.SystemctlDisable, BackgroundConstants.SystemctlNow, BackgroundConstants.SystemdUnitName);
         File.Delete(UnitPath);
+        File.Delete(EnvironmentPath);
     }
+
+    public void StartNow() => Systemctl(BackgroundConstants.SystemctlStart, BackgroundConstants.SystemdUnitName);
+
+    internal static string UnitText(string exePath, string? environmentFile) =>
+        string.Format(
+                BackgroundConstants.UnitFormat,
+                EscapeExecStart(exePath),
+                EscapeSpecifiers(Path.GetDirectoryName(exePath)!),
+                environmentFile is null
+                    ? string.Empty
+                    : BackgroundConstants.SystemdEnvironmentFilePrefix + EscapeSpecifiers(environmentFile) + BackgroundConstants.EntryNewLine)
+            .ReplaceLineEndings(BackgroundConstants.EntryNewLine);
+
+    // One NAME="value" line per variable. Inside the quotes, \, ", ` and $ are escaped with a backslash.
+    internal static string EnvironmentFileText(IReadOnlyDictionary<string, string> environment)
+    {
+        var text = new StringBuilder(BackgroundConstants.SystemdEnvironmentFileHeader).Append(BackgroundConstants.EntryNewLine);
+        foreach (var (name, value) in environment.OrderBy(v => v.Key, StringComparer.Ordinal))
+        {
+            text.Append(name).Append(BackgroundConstants.Assignment).Append(BackgroundConstants.CommandQuote);
+            foreach (var c in value)
+            {
+                if (BackgroundConstants.DoubleQuoteEscapes.Contains(c))
+                {
+                    text.Append(BackgroundConstants.EscapeChar);
+                }
+                text.Append(c);
+            }
+            text.Append(BackgroundConstants.CommandQuote).Append(BackgroundConstants.EntryNewLine);
+        }
+        return text.ToString();
+    }
+
+    // Reads NAME=value lines as systemd does for the forms EnvironmentFileText writes, plain values and # comments.
+    internal static Dictionary<string, string> ParseEnvironmentFile(string text)
+    {
+        var values = new Dictionary<string, string>(StringComparer.Ordinal);
+        var i = 0;
+        while (i < text.Length)
+        {
+            var lineEnd = text.IndexOf(BackgroundConstants.LineFeed, i);
+            var equals = text.IndexOf(BackgroundConstants.Assignment, i);
+            if (text[i] == BackgroundConstants.CommentMark || equals < 0 || (lineEnd >= 0 && equals > lineEnd))
+            {
+                i = lineEnd < 0 ? text.Length : lineEnd + 1;
+                continue;
+            }
+            var name = text[i..equals].Trim();
+            var value = new StringBuilder();
+            i = equals + 1;
+            while (i < text.Length && text[i] is BackgroundConstants.CommandSeparator or BackgroundConstants.Tab)
+            {
+                i++;
+            }
+            var quoted = i < text.Length && text[i] == BackgroundConstants.CommandQuote;
+            if (quoted)
+            {
+                i++;
+                while (i < text.Length && text[i] != BackgroundConstants.CommandQuote)
+                {
+                    if (text[i] == BackgroundConstants.EscapeChar && i + 1 < text.Length)
+                    {
+                        var next = text[i + 1];
+                        if (!BackgroundConstants.DoubleQuoteEscapes.Contains(next))
+                        {
+                            value.Append(text[i]);
+                        }
+                        value.Append(next);
+                        i += 2;
+                        continue;
+                    }
+                    value.Append(text[i++]);
+                }
+                lineEnd = text.IndexOf(BackgroundConstants.LineFeed, Math.Min(i, text.Length));
+            }
+            else
+            {
+                value.Append((lineEnd < 0 ? text[i..] : text[i..lineEnd]).Trim());
+            }
+            values[name] = value.ToString();
+            i = lineEnd < 0 ? text.Length : lineEnd + 1;
+        }
+        return values;
+    }
+
+    private static Dictionary<string, string>? ReadEnvironmentFile(string path)
+    {
+        try
+        {
+            return ParseEnvironmentFile(File.ReadAllText(path));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
+
+    private static string? ValueOf(string[] lines, string prefix) =>
+        lines.FirstOrDefault(l => l.StartsWith(prefix, StringComparison.Ordinal))?[prefix.Length..];
 
     private void Systemctl(params string[] arguments) =>
         runner.Run(BackgroundConstants.SystemctlCommand, [BackgroundConstants.SystemctlUser, .. arguments]);
+
+    private static string EscapeSpecifiers(string value) => value.Replace(BackgroundConstants.Percent, BackgroundConstants.EscapedPercent);
 
     private static string EscapeExecStart(string value) =>
         value.Replace(BackgroundConstants.Backslash, BackgroundConstants.EscapedBackslash)

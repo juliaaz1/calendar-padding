@@ -14,17 +14,17 @@ internal static partial class FieldErrors
         var calendar = ExtraCalendarError().Match(error);
         if (calendar.Success)
         {
-            return CalendarPath(document, c => c.Key == calendar.Groups[BridgeConstants.KeyGroup].Value);
+            return CalendarPath(document, c => c?.Key == calendar.Groups[BridgeConstants.KeyGroup].Value);
         }
         if (error.StartsWith(BridgeConstants.ExtraCalendarNoKeyPrefix, StringComparison.Ordinal))
         {
-            return CalendarPath(document, c => string.IsNullOrWhiteSpace(c.Key));
+            return CalendarPath(document, c => string.IsNullOrWhiteSpace(c?.Key));
         }
         var field = FieldPath().Match(error);
         return field.Success ? field.Groups[BridgeConstants.PathGroup].Value : string.Empty;
     }
 
-    private static string CalendarPath(SettingsDocument? document, Func<ExtraCalendarDto, bool> match)
+    private static string CalendarPath(SettingsDocument? document, Func<ExtraCalendarDto?, bool> match)
     {
         var index = document?.ExtraCalendars?.FindIndex(c => match(c));
         return index is null or < 0

@@ -75,6 +75,7 @@ public static class BridgeConstants
     public const int StartingGraceSeconds = 60;
     public const string StoppedAfterStart = "Calendar padding stopped right after starting. See the log file.";
     public const string StoppedAfterStartReason = "Calendar padding stopped right after starting. {0}";
+    public const string RunningWithoutSettings = "Calendar padding is running, but your saved settings are not in use. {0}";
 
     public const string AppIdFromSettings = "settings";
     public const string AppIdFromEnvironment = "environment";

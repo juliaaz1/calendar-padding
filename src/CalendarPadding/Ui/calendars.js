@@ -173,12 +173,13 @@
                     : 'Optional. Leave blank for the account’s main calendar.'
             }) : null,
             !signs && type ? text('Environment variable with the address', 'url', 'urlEnv', {
+                path: path + '.urlEnv',
                 placeholder: isCalDav ? 'PAD_FAMILY_CALDAV_URL' : 'PAD_HOLIDAYS_ICS_URL',
                 hint: 'The name of the variable that holds the calendar’s address. The address itself stays out of the settings file.'
             }) : null,
             isCalDav ? h('div', { class: 'field-row' }, [
-                text('Environment variable with the user name', 'user', 'usernameEnv', { placeholder: 'PAD_FAMILY_CALDAV_USER' }),
-                text('Environment variable with the password', 'password', 'passwordEnv', { placeholder: 'PAD_FAMILY_CALDAV_PASSWORD' })
+                text('Environment variable with the user name', 'user', 'usernameEnv', { path: path + '.usernameEnv', placeholder: 'PAD_FAMILY_CALDAV_USER' }),
+                text('Environment variable with the password', 'password', 'passwordEnv', { path: path + '.passwordEnv', placeholder: 'PAD_FAMILY_CALDAV_PASSWORD' })
             ]) : null,
             !signs && type ? text('Your email address in this calendar', 'email', 'email', {
                 type: 'email',

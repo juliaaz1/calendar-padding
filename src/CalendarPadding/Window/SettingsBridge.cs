@@ -112,12 +112,28 @@ internal sealed class SettingsBridge(
         };
     }
 
-    // The connection values set by environment variables on this computer, with the value for each app ID and the tenant.
-    private List<EnvironmentValue> ConnectionEnvironment() =>
-        BridgeConstants.ConnectionVariables
-            .Where(v => !string.IsNullOrWhiteSpace(processEnv(v.Variable)))
-            .Select(v => v with { Value = v.Field == BridgeConstants.GoogleSecretField ? null : processEnv(v.Variable)!.Trim() })
+    // The connection values set by environment variables the service gets, with the value for each app ID and the tenant.
+    private List<EnvironmentValue> ConnectionEnvironment()
+    {
+        var serviceEnv = ServiceEnvironmentOrWindow().Get;
+        return BridgeConstants.ConnectionVariables
+            .Where(v => !string.IsNullOrWhiteSpace(serviceEnv(v.Variable)))
+            .Select(v => v with { Value = v.Field == BridgeConstants.GoogleSecretField ? null : serviceEnv(v.Variable)!.Trim() })
             .ToList();
+    }
+
+    // The environment the service gets, or this window's when that can't be read.
+    private ServiceEnvironment ServiceEnvironmentOrWindow()
+    {
+        try
+        {
+            return service.ReadServiceEnvironment() ?? new ServiceEnvironment(processEnv, ServiceEnvironmentSource.Window);
+        }
+        catch (Exception)
+        {
+            return new ServiceEnvironment(processEnv, ServiceEnvironmentSource.Window);
+        }
+    }
 
     // Where the Microsoft app ID comes from: an environment variable, the settings, or nowhere.
     private string MicrosoftAppIdSource(SettingsDocument? document) =>
@@ -143,27 +159,51 @@ internal sealed class SettingsBridge(
         return new BridgeReply { Ok = true, Errors = ConnectionErrors(settings) };
     }
 
-    // The values the service would find missing at its start, each at its field in window words.
+    // The values the service would find missing or unusable at its start, each at its field in window words. Checked in the
+    // environment the service gets.
     private List<FieldError> ConnectionErrors(PaddingSettings settings)
     {
+        var serviceEnv = ServiceEnvironmentOrWindow();
         IReadOnlyList<MissingConnection> missing;
+        IReadOnlyList<CalendarVariableIssue> calendars;
         try
         {
             missing = ConnectionCheck.Missing(
                 settings,
-                EffectiveEnvironment.WithGoogleSecret(EffectiveEnvironment.Create(processEnv, settings.Connection), googleSecret));
+                EffectiveEnvironment.WithGoogleSecret(EffectiveEnvironment.Create(serviceEnv.Get, settings.Connection), googleSecret));
+            calendars = CalendarVariables.Check(settings, serviceEnv.Get);
         }
         catch (Exception)
         {
             return [];
         }
-        return missing.Select(m => m switch
+        var errors = missing.Select(m => m switch
         {
-            MissingConnection.MicrosoftAppId => new FieldError(BridgeConstants.MicrosoftAppIdPath, BridgeConstants.MicrosoftAppIdNeeded),
-            MissingConnection.GoogleAppId => new FieldError(BridgeConstants.GoogleAppIdPath, BridgeConstants.GoogleAppIdNeeded),
-            _ => new FieldError(BridgeConstants.GoogleSecretPath, BridgeConstants.GoogleSecretNeeded)
+            MissingConnection.MicrosoftAppId => new FieldError(
+                BridgeConstants.MicrosoftAppIdPath, OnlyInWindowText(Constants.MsClientIdEnv, serviceEnv) ?? BridgeConstants.MicrosoftAppIdNeeded),
+            MissingConnection.GoogleAppId => new FieldError(
+                BridgeConstants.GoogleAppIdPath, OnlyInWindowText(Constants.GoogleClientIdEnv, serviceEnv) ?? BridgeConstants.GoogleAppIdNeeded),
+            _ => new FieldError(
+                BridgeConstants.GoogleSecretPath, OnlyInWindowText(Constants.GoogleClientSecretEnv, serviceEnv) ?? BridgeConstants.GoogleSecretNeeded)
         }).ToList();
+        errors.AddRange(calendars.Select(issue => new FieldError(
+            SettingNames.Field(SettingNames.Item(SettingNames.ExtraCalendars, issue.Index), issue.Setting),
+            issue.Problem switch
+            {
+                CalendarVariableProblem.NotSet => OnlyInWindowText(issue.Variable, serviceEnv)
+                    ?? string.Format(EnvironmentText.VariableNotSet, issue.Variable),
+                CalendarVariableProblem.NotAUrl => string.Format(EnvironmentText.VariableNotAUrl, issue.Variable),
+                _ => string.Format(EnvironmentText.VariableNotHttps, issue.Variable)
+            })));
+        return errors;
     }
+
+    // The words for a variable the service doesn't get but this window has, or null when that isn't the case.
+    private string? OnlyInWindowText(string variable, ServiceEnvironment serviceEnv) =>
+        serviceEnv.Source == ServiceEnvironmentSource.Window || string.IsNullOrWhiteSpace(processEnv(variable))
+            ? null
+            : string.Format(
+                serviceEnv.Source == ServiceEnvironmentSource.Entry ? EnvironmentText.NotInEntry : EnvironmentText.NotSavedForUser, variable);
 
     private BridgeReply Save(BridgeRequest request)
     {
@@ -478,8 +518,8 @@ internal sealed class SettingsBridge(
         return new BridgeReply
         {
             Ok = true,
-            Available = paths.BackgroundUnavailableReason is null,
-            Reason = paths.BackgroundUnavailableReason,
+            Available = paths.SwitchUnavailableReason is null,
+            Reason = paths.SwitchUnavailableReason,
             Enabled = entry.Enabled,
             EnabledHere = entry.EnabledHere,
             OtherPath = entry.OtherPath,
@@ -487,20 +527,22 @@ internal sealed class SettingsBridge(
         };
     }
 
-    // Turning it on waits, as start does, for the service to run.
+    // Turning it on waits, as start does, for the service to run. That includes a service the system starts after
+    // turning it on stopped the one that ran.
     private async Task<BridgeReply> SetBackgroundAsync(BridgeRequest request, CancellationToken ct)
     {
         if (request.Enabled is not { } enabled)
         {
             return Failed(BridgeConstants.BadRequest);
         }
-        if (paths.BackgroundUnavailableReason is { } reason)
+        if (paths.SwitchUnavailableReason is { } reason)
         {
             return Failed(reason);
         }
         var started = clock.GetCurrentInstant();
         ILaunchedProcess? child;
         bool wasRunning;
+        bool stoppedForSystem;
         try
         {
             lock (_gate)
@@ -511,6 +553,7 @@ internal sealed class SettingsBridge(
                 }
                 wasRunning = IsRunningOrFalse();
                 child = service.SetBackground(enabled);
+                stoppedForSystem = enabled && wasRunning && !IsRunningOrFalse();
             }
         }
         catch (Exception ex) when (enabled && EnabledHereOrFalse())
@@ -531,7 +574,7 @@ internal sealed class SettingsBridge(
         }
         using (child)
         {
-            if (enabled && !wasRunning && await WaitForStartAsync(child, started, ct) == StartOutcome.StillStarting)
+            if (enabled && (!wasRunning || stoppedForSystem) && await WaitForStartAsync(child, started, ct) == StartOutcome.StillStarting)
             {
                 MarkStillStarting();
             }
@@ -566,6 +609,13 @@ internal sealed class SettingsBridge(
             {
                 case StartOutcome.Running:
                     return new BridgeReply { Ok = true, Running = true };
+                case StartOutcome.RunningWithoutSettings:
+                    return new BridgeReply
+                    {
+                        Ok = false,
+                        Error = string.Format(BridgeConstants.RunningWithoutSettings, SettingsErrorSince(ReadStatusOrNull(), started)),
+                        Running = true
+                    };
                 case StartOutcome.Stopped:
                     return new BridgeReply { Ok = false, Error = StoppedReason(started), Running = false };
                 default:
@@ -611,7 +661,9 @@ internal sealed class SettingsBridge(
             }
             if (polls >= _startPolls)
             {
-                return running ? StartOutcome.Running : StartOutcome.StillStarting;
+                return !running ? StartOutcome.StillStarting
+                    : SettingsErrorSince(ReadStatusOrNull(), started) is not null ? StartOutcome.RunningWithoutSettings
+                    : StartOutcome.Running;
             }
             await _pollWait(StartPoll, ct);
         }
@@ -624,15 +676,17 @@ internal sealed class SettingsBridge(
     private static bool WrittenSince(string? time, Instant started) =>
         ParseTime(time) is { } at && at >= started - Duration.FromSeconds(BridgeConstants.StatusTimeSlackSeconds);
 
+    // The settings error in status in the window's words, when it was written at or after started. Else null.
+    private static string? SettingsErrorSince(RunStatus? status, Instant started) =>
+        status?.SettingsError is { } settingsError && WrittenSince(status.SettingsErrorUtc, started)
+            ? StatusText.ForSettingsError(settingsError)
+            : null;
+
     // Why a service that was started at started stopped: a settings error or the error of a check, either written since then.
     private string StoppedReason(Instant started)
     {
         var status = ReadStatusOrNull();
-        string? reason = null;
-        if (status?.SettingsError is { } settingsError && WrittenSince(status.SettingsErrorUtc, started))
-        {
-            reason = StatusText.ForSettingsError(settingsError);
-        }
+        var reason = SettingsErrorSince(status, started);
         if (reason is null && status is { Ok: false } && WrittenSince(status.LastCheckUtc, started))
         {
             reason = CheckErrorText(status);
@@ -643,6 +697,7 @@ internal sealed class SettingsBridge(
     private enum StartOutcome
     {
         Running,
+        RunningWithoutSettings,
         Stopped,
         StillStarting
     }

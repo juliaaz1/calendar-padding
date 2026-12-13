@@ -129,7 +129,7 @@ public sealed class SettingsWriterTests
         Assert.Equal(text, settings.DailyLimit?.Label);
         Assert.Equal(text, settings.KeepFree[0].Label);
         Assert.Equal(text, settings.Connection?.MicrosoftTenant);
-        Assert.Equal(text, read.Rules![0].LabelBefore);
+        Assert.Equal(text, read.Rules![0]!.LabelBefore);
         Assert.Equal(yaml, SettingsWriter.ToYaml(read));
     }
 

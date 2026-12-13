@@ -15,7 +15,7 @@ internal sealed class SettingsDocument
     public string? NoPaddingCategory { get; set; }
     public string? PadCategoryPrefix { get; set; }
     public string? MirrorSubject { get; set; }
-    public List<RuleDto>? Rules { get; set; }
+    public List<RuleDto?>? Rules { get; set; }
     public DailyLimitDto? DailyLimit
     {
         get => _dailyLimit;
@@ -26,7 +26,7 @@ internal sealed class SettingsDocument
         }
     }
     public List<KeepFreeDto?>? KeepFree { get; set; }
-    public List<ExtraCalendarDto>? ExtraCalendars { get; set; }
+    public List<ExtraCalendarDto?>? ExtraCalendars { get; set; }
     public ConnectionDto? Connection { get; set; }
 
     [YamlIgnore]

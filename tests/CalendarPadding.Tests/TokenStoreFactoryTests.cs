@@ -123,7 +123,7 @@ public sealed class TokenStoreFactoryTests : IDisposable
         Assert.Contains("setup guide", ex.Message);
         Assert.Equal([ex.Message], factory.CheckEnvironment());
         Assert.Throws<PaddingConfigurationException>(factory.EnsureAvailable);
-        Assert.Single(_verifiedDirectories);
+        Assert.Equal(3, _verifiedDirectories.Count);
     }
 
     [Theory]
@@ -380,5 +380,26 @@ public sealed class TokenStoreFactoryTests : IDisposable
         Assert.Equal(1, _protected.Stores["google-0123.protected"].Deletes);
         Assert.Equal(1, _protected.Stores["google-4567.protected"].Deletes);
         Assert.True(File.Exists(OldPath("tokens-work")));
+    }
+
+    [Fact]
+    public void ProtectionCheckFailsOnce_IsTriedAgainNextTime()
+    {
+        var fails = true;
+        var factory = new TokenStoreFactory(
+            name => name == "PAD_DATA_DIR" ? _dir : null,
+            _logger,
+            _ =>
+            {
+                if (fails)
+                {
+                    fails = false;
+                    throw new IOException("Not ready yet.");
+                }
+            },
+            (_, fileName) => _protected.Open(fileName));
+
+        Assert.Single(factory.CheckEnvironment());
+        Assert.Empty(factory.CheckEnvironment());
     }
 }
