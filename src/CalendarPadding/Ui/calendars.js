@@ -208,9 +208,10 @@
         const s = ctx.state;
         const value = function (prop) { return (s.doc.connection || {})[prop]; };
         const note = function (field) { return L.environmentNote((s.connectionEnvironment || []).find(function (e) { return e.field === field; })); };
+        // App IDs and the tenant are kept without spaces around them.
         const set = function (prop) {
             return function (e) {
-                const text = e.target.value;
+                const text = e.target.value.trim();
                 ctx.edit(function (d) {
                     d.connection = d.connection || {};
                     d.connection[prop] = text;
