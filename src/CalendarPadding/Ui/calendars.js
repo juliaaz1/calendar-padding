@@ -71,8 +71,8 @@
 
     function workRow(ctx) {
         const s = ctx.state;
-        const entry = signInEntry(s, 'work');
-        const status = statusOf(s, 'work', entry);
+        const entry = signInEntry(s, L.WORK_KEY);
+        const status = statusOf(s, L.WORK_KEY, entry);
         return h('div', { class: 'list-item' }, [
             h('div', { class: 'row' }, [
                 h('div', { class: 'row-text wide' }, [
@@ -80,7 +80,7 @@
                     h('div', { class: 'row-sub', text: 'Outlook or Microsoft 365. Padding is written here.' })
                 ]),
                 h('span', { class: statusClass(status), text: status.text }),
-                h('div', { class: 'row-actions' }, signButton(ctx, 'work', 'your work calendar', entry))
+                h('div', { class: 'row-actions' }, signButton(ctx, L.WORK_KEY, 'your work calendar', entry))
             ])
         ]);
     }

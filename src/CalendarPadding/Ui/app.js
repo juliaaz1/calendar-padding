@@ -214,7 +214,7 @@
             action.textContent = '';
             return;
         }
-        const work = (state.calendars || []).find(function (c) { return c.key === 'work'; });
+        const work = (state.calendars || []).find(function (c) { return c.key === L.WORK_KEY; });
         const view = L.signInView(work);
         status.className = 'account-status' + (view && view.ok ? ' ok' : view && view.button === 'signInAgain' ? ' bad' : '');
         status.textContent = !view ? '' : view.ok ? 'Signed in to Outlook' : view.text;
@@ -222,18 +222,18 @@
         if (!view || view.ok) {
             return;
         }
-        const text = state.signingIn === 'work' ? 'Cancel sign-in' : view.button === 'signInAgain' ? 'Sign in again' : 'Sign in';
+        const text = state.signingIn === L.WORK_KEY ? 'Cancel sign-in' : view.button === 'signInAgain' ? 'Sign in again' : 'Sign in';
         D.append(action, D.button({
             text: text,
-            kind: state.signingIn === 'work' ? 'account-button' : 'primary account-button',
+            kind: state.signingIn === L.WORK_KEY ? 'account-button' : 'primary account-button',
             key: 'account-sign',
             ariaLabel: text === 'Cancel sign-in' ? 'Cancel sign-in to your work calendar' : text + ' to your work calendar',
-            disabled: state.signingIn != null && state.signingIn !== 'work',
+            disabled: state.signingIn != null && state.signingIn !== L.WORK_KEY,
             onclick: function () {
-                if (state.signingIn === 'work') {
+                if (state.signingIn === L.WORK_KEY) {
                     ctx.actions.cancelSignIn();
                 } else {
-                    ctx.actions.signIn('work');
+                    ctx.actions.signIn(L.WORK_KEY);
                 }
             }
         }));

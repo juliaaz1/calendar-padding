@@ -13,6 +13,9 @@
     const HOUR_MS = 3600000;
     const DAY_MS = 86400000;
 
+    // The key of the work calendar, as the service names it.
+    const WORK_KEY = 'work';
+
     const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
     const DAY_NAMES = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
     const WORKDAYS = DAYS.slice(0, 5);
@@ -544,14 +547,14 @@
     }
 
     function signInName(entry) {
-        return entry.key.toLowerCase() === 'work' ? 'your work calendar' : entry.key;
+        return entry.key.toLowerCase() === WORK_KEY ? 'your work calendar' : entry.key;
     }
 
     // The notice at the top of every page: the work calendar when it isn't signed in, or else the first calendar whose saved
     // sign-in the last check couldn't use, work first. null when no sign-in needs doing.
     function signInNotice(calendars) {
         const list = calendars || [];
-        const work = list.find(function (c) { return c.key.toLowerCase() === 'work'; }) || null;
+        const work = list.find(function (c) { return c.key.toLowerCase() === WORK_KEY; }) || null;
         if (work && work.state === 'signedOut') {
             return { key: work.key, text: 'Sign in to your work calendar to start padding.', button: 'Sign in' };
         }
@@ -651,6 +654,7 @@
     }
 
     root.PadLogic = {
+        WORK_KEY: WORK_KEY,
         MIN_PADDING: MIN_PADDING,
         MAX_PADDING: MAX_PADDING,
         MAX_KEEP_FREE: MAX_KEEP_FREE,
