@@ -73,6 +73,7 @@ public static class IcsEventMapper
                 readableEvents++;
             }
         }
+        var replaced = ReplacedOccurrences(calendar, zone);
         foreach (var occurrence in calendar.GetOccurrences(searchStart))
         {
             if (RawInstant(occurrence.Period.StartTime) >= scanEnd)
@@ -104,6 +105,10 @@ public static class IcsEventMapper
             {
                 continue;
             }
+            if (source.RecurrenceIdentifier is null && replaced.Contains(new OccurrenceKey(source.Uid ?? string.Empty, start)))
+            {
+                continue;
+            }
             if (IsCancelled(source))
             {
                 continue;
@@ -130,6 +135,29 @@ public static class IcsEventMapper
             logger?.LogWarning("Skipped {Count} ICS events that could not be read", skipped);
         }
         return new CalendarRead(events, skipped == 0);
+    }
+
+    private readonly record struct OccurrenceKey(string Uid, Instant Start);
+
+    // The UID and start of each occurrence that an override with a RECURRENCE-ID replaces, compared as instants.
+    private static HashSet<OccurrenceKey> ReplacedOccurrences(Ical.Net.Calendar calendar, DateTimeZone zone)
+    {
+        var replaced = new HashSet<OccurrenceKey>();
+        foreach (var candidate in calendar.Events)
+        {
+            if (candidate.RecurrenceIdentifier?.StartTime is not { } id || string.IsNullOrEmpty(candidate.Uid))
+            {
+                continue;
+            }
+            try
+            {
+                replaced.Add(new OccurrenceKey(candidate.Uid, ToInstant(id, zone)));
+            }
+            catch (Exception e) when (IsReadError(e))
+            {
+            }
+        }
+        return replaced;
     }
 
     private static bool IsCancelled(IcalEvent source) =>

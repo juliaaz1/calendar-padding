@@ -45,6 +45,31 @@ public sealed class IcsEventMapperTests
     }
 
     [Fact]
+    public void Map_OverrideWithRecurrenceIdInAnotherZone_ReplacesTheOriginalOccurrence()
+    {
+        var events = MapFixture("utc-recurrence-id.ics", Instant.FromUtc(2026, 12, 7, 0, 0), Instant.FromUtc(2026, 12, 14, 0, 0), "daily-tz");
+
+        Assert.Equal(
+            [
+                Instant.FromUtc(2026, 12, 7, 15, 0),
+                Instant.FromUtc(2026, 12, 8, 19, 0),
+                Instant.FromUtc(2026, 12, 10, 17, 0),
+                Instant.FromUtc(2026, 12, 11, 15, 0),
+                Instant.FromUtc(2026, 12, 12, 15, 0),
+                Instant.FromUtc(2026, 12, 13, 15, 0)
+            ],
+            events.Select(e => e.Start).ToArray());
+    }
+
+    [Fact]
+    public void Map_CancelledOverrideWithUtcRecurrenceId_LeavesTheSlotFree()
+    {
+        var events = MapFixture("utc-recurrence-id.ics", Instant.FromUtc(2026, 12, 9, 0, 0), Instant.FromUtc(2026, 12, 10, 0, 0), "daily-tz");
+
+        Assert.Empty(events);
+    }
+
+    [Fact]
     public void Map_ExDate_Skipped()
     {
         var events = MapFixture("recurring.ics", Instant.FromUtc(2026, 12, 14, 0, 0), Instant.FromUtc(2026, 12, 21, 0, 0), "weekly-1");
