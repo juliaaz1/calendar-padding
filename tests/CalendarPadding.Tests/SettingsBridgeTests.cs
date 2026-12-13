@@ -32,12 +32,15 @@ public sealed class SettingsBridgeTests : IDisposable
 
     private string SettingsPath => Path.Combine(_dir, "settings.yaml");
 
-    private BridgePaths Paths(string? backgroundUnavailable = null) =>
-        new(SettingsPath, Path.Combine(_dir, "data"), Path.Combine(_dir, "data"), Path.Combine(_dir, "calendar-padding.exe"), backgroundUnavailable);
-
-    private SettingsBridge Bridge(string? backgroundUnavailable = null, TimeSpan? signInTimeout = null, TimeSpan? startWait = null) =>
+    private BridgePaths Paths(string? backgroundUnavailable = null, string? switchOnly = null) =>
         new(
-            Paths(backgroundUnavailable),
+            SettingsPath, Path.Combine(_dir, "data"), Path.Combine(_dir, "data"), Path.Combine(_dir, "calendar-padding.exe"),
+            backgroundUnavailable, switchOnly);
+
+    private SettingsBridge Bridge(
+        string? backgroundUnavailable = null, TimeSpan? signInTimeout = null, TimeSpan? startWait = null, string? switchOnly = null) =>
+        new(
+            Paths(backgroundUnavailable, switchOnly),
             _clock,
             new SignInCoordinator(_signIns, signInTimeout ?? TimeSpan.FromMinutes(5)),
             _service,
@@ -882,6 +885,29 @@ public sealed class SettingsBridgeTests : IDisposable
     }
 
     [Fact]
+    public async Task Start_SwitchOnlyUnavailable_StartsService()
+    {
+        var reply = await Send(Bridge(switchOnly: "Set PAD_DATA_DIR for your user."), """{"id":54,"type":"start"}""");
+
+        AssertOk(reply, 54);
+        Assert.Equal(1, _service.Starts);
+    }
+
+    [Fact]
+    public async Task SetBackground_SwitchOnlyUnavailable_IsRefusedWithItsReason()
+    {
+        var bridge = Bridge(switchOnly: "Set PAD_DATA_DIR for your user.");
+
+        var on = await Send(bridge, """{"id":55,"type":"setBackground","enabled":true}""");
+        var state = await Send(bridge, """{"id":56,"type":"background"}""");
+
+        AssertError(on, 55, "Set PAD_DATA_DIR for your user.");
+        Assert.False(_service.BackgroundEnabled);
+        Assert.False(Flag(state, "available"));
+        Assert.Equal("Set PAD_DATA_DIR for your user.", Text(state, "reason"));
+    }
+
+    [Fact]
     public async Task Stop_StopsService()
     {
         _service.Running = true;
@@ -1047,7 +1073,7 @@ public sealed class SettingsBridgeTests : IDisposable
     }
 
     [Fact]
-    public void Paths_AbsolutePathSetOnlyForTheWindow_BlocksBackgroundNamingTheVariable()
+    public void Paths_AbsolutePathSetOnlyForTheWindow_BlocksOnlyTheSwitchNamingTheVariable()
     {
         var exeDir = Path.Combine(_dir, "app");
         var env = new Dictionary<string, string> { [Constants.SettingsPathEnv] = Path.Combine(_dir, "my.yaml") };
@@ -1055,8 +1081,35 @@ public sealed class SettingsBridgeTests : IDisposable
         var paths = BridgePaths.Resolve(env.GetValueOrDefault, exeDir, Path.Combine(exeDir, "calendar-padding.exe"), _ => null);
 
         Assert.Equal(Path.Combine(exeDir, "data"), paths.ServiceDataFolder);
-        Assert.Equal(EnvironmentText.PathsOnlyInWindow([Constants.SettingsPathEnv]), paths.BackgroundUnavailableReason);
-        Assert.Contains("setx PAD_SETTINGS", paths.BackgroundUnavailableReason);
+        Assert.Null(paths.BackgroundUnavailableReason);
+        Assert.Equal(EnvironmentText.PathsOnlyInWindow([Constants.SettingsPathEnv]), paths.SwitchUnavailableReason);
+        Assert.Contains("setx PAD_SETTINGS", paths.SwitchUnavailableReason);
+    }
+
+    [Fact]
+    public void Paths_DataFolderSetOnlyForTheWindow_TracksTheFolderAStartedServiceUses()
+    {
+        var exeDir = Path.Combine(_dir, "app");
+        var env = new Dictionary<string, string> { [Constants.DataDirEnv] = Path.Combine(_dir, "pad") };
+
+        var paths = BridgePaths.Resolve(env.GetValueOrDefault, Path.Combine(_dir, "elsewhere"), Path.Combine(exeDir, "calendar-padding.exe"), _ => null);
+
+        Assert.Equal(Path.Combine(_dir, "pad"), paths.ServiceDataFolder);
+        Assert.Equal(Path.Combine(_dir, "pad"), paths.DataFolder);
+        Assert.Equal(string.Format(BridgeConstants.BackgroundElsewhere, exeDir), paths.BackgroundUnavailableReason);
+    }
+
+    [Fact]
+    public void Paths_AbsoluteDataFolderSetOnlyForTheWindowInTheProgramsFolder_AllowsStart()
+    {
+        var exeDir = Path.Combine(_dir, "app");
+        var env = new Dictionary<string, string> { [Constants.DataDirEnv] = Path.Combine(_dir, "pad") };
+
+        var paths = BridgePaths.Resolve(env.GetValueOrDefault, exeDir, Path.Combine(exeDir, "calendar-padding.exe"), _ => null);
+
+        Assert.Equal(Path.Combine(_dir, "pad"), paths.ServiceDataFolder);
+        Assert.Null(paths.BackgroundUnavailableReason);
+        Assert.Equal(EnvironmentText.PathsOnlyInWindow([Constants.DataDirEnv]), paths.SwitchUnavailableReason);
     }
 
     [Fact]
@@ -1076,7 +1129,7 @@ public sealed class SettingsBridgeTests : IDisposable
     }
 
     [Fact]
-    public void Paths_SavedDataFolderDiffersFromTheWindows_UsesTheSavedOne()
+    public void Paths_SavedDataFolderDiffersFromTheWindows_BlocksOnlyTheSwitch()
     {
         var exeDir = Path.Combine(_dir, "app");
         var window = new Dictionary<string, string> { [Constants.DataDirEnv] = Path.Combine(_dir, "mine") };
@@ -1084,8 +1137,21 @@ public sealed class SettingsBridgeTests : IDisposable
 
         var paths = BridgePaths.Resolve(window.GetValueOrDefault, exeDir, Path.Combine(exeDir, "calendar-padding.exe"), saved.GetValueOrDefault);
 
-        Assert.Equal(Path.Combine(_dir, "theirs"), paths.ServiceDataFolder);
-        Assert.Equal(string.Format(BridgeConstants.BackgroundElsewhere, exeDir), paths.BackgroundUnavailableReason);
+        Assert.Equal(Path.Combine(_dir, "mine"), paths.ServiceDataFolder);
+        Assert.Null(paths.BackgroundUnavailableReason);
+        Assert.Equal(EnvironmentText.PathsDifferFromSaved([Constants.DataDirEnv]), paths.SwitchUnavailableReason);
+    }
+
+    [Fact]
+    public void Paths_SavedOnlyForTheUser_BlocksOnlyTheSwitch()
+    {
+        var exeDir = Path.Combine(_dir, "app");
+        var saved = new Dictionary<string, string> { [Constants.DataDirEnv] = Path.Combine(_dir, "theirs") };
+
+        var paths = BridgePaths.Resolve(_ => null, exeDir, Path.Combine(exeDir, "calendar-padding.exe"), saved.GetValueOrDefault);
+
+        Assert.Equal(Path.Combine(exeDir, "data"), paths.ServiceDataFolder);
+        Assert.Equal(EnvironmentText.PathsDifferFromSaved([Constants.DataDirEnv]), paths.SwitchUnavailableReason);
     }
 
     private const string CalDavDocument = """

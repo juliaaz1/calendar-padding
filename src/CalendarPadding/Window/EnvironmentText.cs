@@ -18,6 +18,12 @@ internal static class EnvironmentText
     public const string PathOnlyInWindowMany =
         "The environment variables {0} are set only for this window, so Run in the background would use other files. "
         + "Set each one for your Windows user in the Environment Variables dialog, or run: setx NAME \"value\". Then open the settings window again.";
+    public const string PathDiffersOne =
+        "The environment variable {0} has another value for your Windows user than for this window, so Run in the background would use other files. "
+        + "Give it the same value in the Environment Variables dialog, or run: setx {0} \"value\". Then open the settings window again.";
+    public const string PathDiffersMany =
+        "The environment variables {0} have other values for your Windows user than for this window, so Run in the background would use other files. "
+        + "Give them the same values in the Environment Variables dialog, or run: setx NAME \"value\". Then open the settings window again.";
 
     public const string NotSavedForUser =
         "{0} is set only for this window, so calendar padding running in the background can't see it. "
@@ -37,4 +43,11 @@ internal static class EnvironmentText
         names.Count == 1
             ? string.Format(PathOnlyInWindowOne, names[0])
             : string.Format(PathOnlyInWindowMany, string.Join(PathNameSeparator, names));
+
+    // The reason Run in the background can't be used when the settings file or data folder variable has another value for
+    // the Windows user than for this window.
+    public static string PathsDifferFromSaved(IReadOnlyList<string> names) =>
+        names.Count == 1
+            ? string.Format(PathDiffersOne, names[0])
+            : string.Format(PathDiffersMany, string.Join(PathNameSeparator, names));
 }

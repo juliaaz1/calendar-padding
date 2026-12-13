@@ -494,8 +494,8 @@ internal sealed class SettingsBridge(
         return new BridgeReply
         {
             Ok = true,
-            Available = paths.BackgroundUnavailableReason is null,
-            Reason = paths.BackgroundUnavailableReason,
+            Available = paths.SwitchUnavailableReason is null,
+            Reason = paths.SwitchUnavailableReason,
             Enabled = entry.Enabled,
             EnabledHere = entry.EnabledHere,
             OtherPath = entry.OtherPath,
@@ -510,7 +510,7 @@ internal sealed class SettingsBridge(
         {
             return Failed(BridgeConstants.BadRequest);
         }
-        if (paths.BackgroundUnavailableReason is { } reason)
+        if (paths.SwitchUnavailableReason is { } reason)
         {
             return Failed(reason);
         }
