@@ -73,6 +73,8 @@ internal sealed class BridgeReply
     public bool? SomeMayRemain { get; set; }
 
     public bool? Available { get; set; }
+    // True when Start and Stop can be used from this window.
+    public bool? StartAvailable { get; set; }
     public string? Reason { get; set; }
     public bool? Enabled { get; set; }
     public bool? EnabledHere { get; set; }

@@ -1179,7 +1179,17 @@ public sealed class SettingsBridgeTests : IDisposable
         AssertError(on, 55, "Set PAD_DATA_DIR for your user.");
         Assert.False(_service.BackgroundEnabled);
         Assert.False(Flag(state, "available"));
+        Assert.True(Flag(state, "startAvailable"));
         Assert.Equal("Set PAD_DATA_DIR for your user.", Text(state, "reason"));
+    }
+
+    [Fact]
+    public async Task Background_Unavailable_StartIsUnavailableToo()
+    {
+        var state = await Send(Bridge("Open it from C:\\Tools."), """{"id":57,"type":"background"}""");
+
+        Assert.False(Flag(state, "available"));
+        Assert.False(Flag(state, "startAvailable"));
     }
 
     [Fact]

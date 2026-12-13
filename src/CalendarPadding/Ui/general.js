@@ -156,8 +156,8 @@
         children.push(h('div', { class: 'run-line' }, [
             h('span', { class: 'run-state', text: bg.running ? 'Running now.' : 'Not running now.' }),
             bg.running
-                ? D.button({ text: 'Stop', key: 'background-run', disabled: !bg.available || busy, onclick: function () { ctx.actions.stop(); } })
-                : D.button({ text: 'Start', kind: 'outline', key: 'background-run', disabled: !bg.available || busy, onclick: function () { ctx.actions.start(); } })
+                ? D.button({ text: 'Stop', key: 'background-run', disabled: !bg.startAvailable || busy, onclick: function () { ctx.actions.stop(); } })
+                : D.button({ text: 'Start', kind: 'outline', key: 'background-run', disabled: !bg.startAvailable || busy, onclick: function () { ctx.actions.start(); } })
         ]));
         return h('section', { class: 'subsection', 'aria-labelledby': 'background-title' }, children);
     }

@@ -519,6 +519,7 @@ internal sealed class SettingsBridge(
         {
             Ok = true,
             Available = paths.SwitchUnavailableReason is null,
+            StartAvailable = paths.BackgroundUnavailableReason is null,
             Reason = paths.SwitchUnavailableReason,
             Enabled = entry.Enabled,
             EnabledHere = entry.EnabledHere,
