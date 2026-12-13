@@ -25,7 +25,7 @@ public sealed class ServiceLoop(
     private PaddingSettings? _settings;
     private string _failedRecheck = string.Empty;
     private int _pollMinutes;
-    private DateTime _seenWriteTime;
+    private long _seenWriteTime;
     private string _loggedKey = string.Empty;
     private bool _retryBuild;
 
@@ -56,7 +56,7 @@ public sealed class ServiceLoop(
     // poll interval (one minute when they don't load), and returns false.
     private bool TryStart()
     {
-        _seenWriteTime = File.GetLastWriteTimeUtc(settingsPath);
+        _seenWriteTime = SettingsFile.LastWriteOf(settingsPath);
         _pollMinutes = Constants.MinPollMinutes;
         try
         {
@@ -127,7 +127,7 @@ public sealed class ServiceLoop(
     // Loads and builds the settings when the file changed, and at every poll after a failure that wasn't a read failure.
     private void Reload()
     {
-        var writeTime = File.GetLastWriteTimeUtc(settingsPath);
+        var writeTime = SettingsFile.LastWriteOf(settingsPath);
         if (writeTime == _seenWriteTime && !_retryBuild)
         {
             return;
@@ -154,7 +154,7 @@ public sealed class ServiceLoop(
                 _retryBuild = true;
                 reportSettings?.Invoke(reason);
             }
-            LogOnce(string.Join(Constants.LogOnceKeySeparator, writeTime.Ticks, ex.ReadFailed, reason), () =>
+            LogOnce(string.Join(Constants.LogOnceKeySeparator, writeTime, ex.ReadFailed, reason), () =>
             {
                 foreach (var error in ex.Errors)
                 {
@@ -167,7 +167,7 @@ public sealed class ServiceLoop(
             var reason = ErrorText.Describe(ex);
             _retryBuild = true;
             reportSettings?.Invoke(reason);
-            LogOnce(string.Join(Constants.LogOnceKeySeparator, writeTime.Ticks, Constants.LogOnceOtherFailure, reason),
+            LogOnce(string.Join(Constants.LogOnceKeySeparator, writeTime, Constants.LogOnceOtherFailure, reason),
                 () => logger.LogError(Constants.SettingsNotReloadedReason, reason));
         }
     }
