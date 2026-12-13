@@ -219,11 +219,21 @@
         return DAYS.filter(function (d) { return d === day ? !on : hasDay(current, d); });
     }
 
+    // A time in HH:mm form written the way this computer shows times, as the time boxes do, such as 02:00 PM or 14:00.
+    // Other text is returned as it is.
+    function timeText(text) {
+        const m = /^(\d{2}):(\d{2})$/.exec(String(text == null ? '' : text));
+        if (!m) {
+            return text;
+        }
+        return new Date(2000, 0, 1, Number(m[1]), Number(m[2])).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    }
+
     function keepFreeSummary(entry) {
-        const from = entry.from || '…';
-        const to = entry.to || '…';
+        const from = entry.from ? timeText(entry.from) : '…';
+        const to = entry.to ? timeText(entry.to) : '…';
         if (typeof entry.minutes === 'number') {
-            const at = entry.prefer ? ', at ' + entry.prefer + ' if it can' : '';
+            const at = entry.prefer ? ', at ' + timeText(entry.prefer) + ' if it can' : '';
             return 'Keep ' + entry.minutes + ' minutes free between ' + from + ' and ' + to + at;
         }
         return 'Keep ' + from + ' to ' + to + ' free';
@@ -389,13 +399,13 @@
 
     const FRIENDLY = [
         [/^keepFree lists \d+ rules but allows at most (\d+)\.$/, function (m) { return 'You can keep up to ' + m[1] + ' times free. Remove some.'; }],
-        [/\.prefer must be between (\S+) and (\S+)\.$/, function (m) { return 'Pick a time from ' + m[1] + ' to ' + m[2] + '.'; }],
+        [/\.prefer must be between (\S+) and (\S+)\.$/, function (m) { return 'Pick a time from ' + timeText(m[1]) + ' to ' + timeText(m[2]) + '.'; }],
         [/ is -?\d+ but must be between (-?\d+) and (-?\d+)\.$/, function (m) { return 'Use a number from ' + m[1] + ' to ' + m[2] + '.'; }],
         [/^timeZone is required\.$/, function () { return 'Pick a time zone.'; }],
         [/ is not a known IANA time zone\.$/, function () { return 'Pick a time zone from the list.'; }],
         [/ is required\.$/, function () { return 'Fill this in.'; }],
         [/ must not be empty\.$/, function () { return 'Fill this in.'; }],
-        [/ is not a time in HH:mm form\.$/, function () { return 'Enter a time such as 09:30.'; }],
+        [/ is not a time in HH:mm form\.$/, function () { return 'Enter a time such as ' + timeText('09:30') + '.'; }],
         [/ must be after \S+\.$/, function () { return 'Pick a time after the start.'; }],
         [/\.prefer needs minutes\.$/, function () { return 'Set how long to keep free before picking a preferred start.'; }],
         [/ needs one of titleContains/, function () { return 'Choose what to match and enter its text.'; }],
@@ -649,6 +659,7 @@
         keepFreeDays: keepFreeDays,
         hasDay: hasDay,
         toggleDay: toggleDay,
+        timeText: timeText,
         keepFreeSummary: keepFreeSummary,
         newDailyLimit: newDailyLimit,
         countKind: countKind,
