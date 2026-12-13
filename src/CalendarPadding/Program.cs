@@ -196,7 +196,7 @@ try
     if (command == Constants.CommandDryRun)
     {
         var dryRunResult = await runner.RunOnceAsync(true, cts.Token);
-        return dryRunResult.Skipped ? Constants.ExitFailed : Constants.ExitOk;
+        return CommandLine.RunExitCode(dryRunResult);
     }
 
     var reporter = new StatusReporter(dataDir, settings.PollMinutes, SystemClock.Instance, programLogger, needsSignIn);
@@ -211,7 +211,7 @@ try
         throw;
     }
     reporter.Report(result);
-    return result.Skipped ? Constants.ExitFailed : Constants.ExitOk;
+    return CommandLine.RunExitCode(result);
 }
 catch (OperationCanceledException) when (cts.IsCancellationRequested)
 {

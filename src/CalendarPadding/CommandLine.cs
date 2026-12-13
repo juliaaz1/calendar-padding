@@ -39,5 +39,9 @@ public static class CommandLine
     // The calendar key given to sign-in, or null when none is.
     public static string? SignInKey(IReadOnlyList<string> args) => args.Count > 1 && !IsFlag(args[1]) ? args[1] : null;
 
+    // The exit code of once or dry-run: failed when the run was skipped or a calendar could not be read.
+    public static int RunExitCode(RunResult result) =>
+        result.Skipped || result.CalendarErrors is { Count: > 0 } ? Constants.ExitFailed : Constants.ExitOk;
+
     private static bool IsFlag(string arg) => arg.StartsWith(Constants.FlagPrefix, StringComparison.Ordinal);
 }
