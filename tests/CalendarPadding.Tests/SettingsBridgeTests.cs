@@ -29,7 +29,7 @@ public sealed class SettingsBridgeTests : IDisposable
 
     public SettingsBridgeTests() => Directory.CreateDirectory(_dir);
 
-    // Stands in for the real wait between start polls, so start tests never depend on timing.
+    // Counts the waits between start polls and returns at once.
     private Task StartPoll(TimeSpan wait, CancellationToken ct)
     {
         _startPolls++;

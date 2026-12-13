@@ -218,7 +218,7 @@ internal static class SettingsFile
         return false;
     }
 
-    // Writes the file a symbolic link at path points to, so the link stays. The backup goes next to path.
+    // Writes the file a symbolic link at path points to. The backup goes next to path.
     private static SettingsSaveResult Write(
         string path, SettingsDocument doc, long? expectedLastWrite, bool replaceBackup, Action<Stream, byte[]> write,
         Action<TimeSpan> waitBeforeRetry)

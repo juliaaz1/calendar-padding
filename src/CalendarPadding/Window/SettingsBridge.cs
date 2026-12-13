@@ -181,7 +181,7 @@ internal sealed class SettingsBridge(
         };
     }
 
-    // Stops a running service first, so it doesn't apply the defaults to the calendar.
+    // Stops a running service, then writes the defaults.
     private BridgeReply StartFromDefaults()
     {
         var wasRunning = IsRunningOrFalse();
