@@ -21,7 +21,19 @@ public sealed class SettingsBridgeTests : IDisposable
     private readonly FakeTokenStores _stores = new();
     private readonly Dictionary<string, string> _env = new() { [Constants.MsClientIdEnv] = "sample-ms-id" };
 
+    // The waits between start polls so far. _onStartPoll runs at each, with the count.
+    private int _startPolls;
+    private Action<int>? _onStartPoll;
+
     public SettingsBridgeTests() => Directory.CreateDirectory(_dir);
+
+    // Stands in for the real wait between start polls, so start tests never depend on timing.
+    private Task StartPoll(TimeSpan wait, CancellationToken ct)
+    {
+        _startPolls++;
+        _onStartPoll?.Invoke(_startPolls);
+        return Task.CompletedTask;
+    }
 
     public void Dispose()
     {
@@ -46,7 +58,8 @@ public sealed class SettingsBridgeTests : IDisposable
             new GoogleClientSecretStore(TestTokenStores.Create(_ => null, protectionAvailable: true, _stores)),
             _env.GetValueOrDefault,
             Nonce,
-            startWait ?? TimeSpan.FromMilliseconds(300));
+            startWait ?? TimeSpan.FromMilliseconds(300),
+            StartPoll);
 
     // Sends json with the page's nonce added when it is a JSON object.
     private static Task<JsonElement> Send(SettingsBridge bridge, string json, CancellationToken ct = default) =>
@@ -498,7 +511,8 @@ public sealed class SettingsBridgeTests : IDisposable
             new GoogleClientSecretStore(TestTokenStores.Create(_ => null, protectionAvailable: true, _stores)),
             _env.GetValueOrDefault,
             Nonce,
-            TimeSpan.FromMilliseconds(300));
+            TimeSpan.FromMilliseconds(300),
+            StartPoll);
     }
 
     [Fact]
@@ -870,7 +884,8 @@ public sealed class SettingsBridgeTests : IDisposable
             new GoogleClientSecretStore(TestTokenStores.Create(_ => null, protectionAvailable: true, _stores)),
             _env.GetValueOrDefault,
             Nonce,
-            TimeSpan.FromMilliseconds(300));
+            TimeSpan.FromMilliseconds(300),
+            StartPoll);
     }
 
     [Fact]
@@ -1314,10 +1329,11 @@ public sealed class SettingsBridgeTests : IDisposable
         _service.StartRuns = false;
         _service.Launched = new FakeLaunched();
 
-        var reply = await Send(Bridge(), """{"id":121,"type":"start"}""");
+        var reply = await Send(Bridge(startWait: TimeSpan.FromSeconds(5)), """{"id":121,"type":"start"}""");
 
         AssertOk(reply, 121);
         Assert.False(reply.TryGetProperty("running", out _));
+        Assert.Equal(20, _startPolls);
     }
 
     [Fact]
@@ -1327,12 +1343,19 @@ public sealed class SettingsBridgeTests : IDisposable
         var launched = new FakeLaunched();
         _service.Launched = launched;
         _service.Status = new RunStatus("2026-12-10T15:30:00Z", true, 0, 0, 0, null, 2, 4242);
-        _ = Task.Delay(100).ContinueWith(_ => _service.Running = true);
+        _onStartPoll = polls =>
+        {
+            if (polls == 2)
+            {
+                _service.Running = true;
+            }
+        };
 
         var reply = await Send(Bridge(startWait: TimeSpan.FromSeconds(30)), """{"id":122,"type":"start"}""");
 
         AssertOk(reply, 122);
         Assert.True(Flag(reply, "running"));
+        Assert.Equal(2, _startPolls);
     }
 
     [Fact]
@@ -1365,13 +1388,12 @@ public sealed class SettingsBridgeTests : IDisposable
         _service.Launched = new FakeLaunched();
         _service.Status = new RunStatus("2026-12-10T15:30:00Z", true, 0, 0, 0, null, 2, 4242);
         var bridge = Bridge(startWait: TimeSpan.FromSeconds(30));
-        var watch = System.Diagnostics.Stopwatch.StartNew();
 
         var reply = await Send(bridge, """{"id":125,"type":"start"}""");
 
         AssertOk(reply, 125);
         Assert.True(Flag(reply, "running"));
-        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(10));
+        Assert.Equal(0, _startPolls);
     }
 
     private static readonly DateTime BeforeTheCheck = new(2026, 12, 10, 15, 0, 0, DateTimeKind.Utc);

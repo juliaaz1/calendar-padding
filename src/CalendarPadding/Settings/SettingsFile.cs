@@ -78,12 +78,14 @@ internal static class SettingsFile
     public static SettingsSaveResult Save(string path, SettingsDocument doc, long expectedLastWrite) =>
         Save(path, doc, expectedLastWrite, WriteAll);
 
-    internal static SettingsSaveResult Save(string path, SettingsDocument doc, long expectedLastWrite, Action<Stream, byte[]> write) =>
-        Write(path, doc, expectedLastWrite, replaceBackup: false, write);
+    // waitBeforeRetry waits before each new try to replace a file another program holds open.
+    internal static SettingsSaveResult Save(
+        string path, SettingsDocument doc, long expectedLastWrite, Action<Stream, byte[]> write, Action<TimeSpan>? waitBeforeRetry = null) =>
+        Write(path, doc, expectedLastWrite, replaceBackup: false, write, waitBeforeRetry ?? Thread.Sleep);
 
     // Writes the defaults whatever the file holds now, keeping the current file as the backup.
     public static SettingsSaveResult StartFromDefaults(string path) =>
-        Write(path, Defaults(), expectedLastWrite: null, replaceBackup: true, WriteAll);
+        Write(path, Defaults(), expectedLastWrite: null, replaceBackup: true, WriteAll, Thread.Sleep);
 
     internal static long LastWriteOf(string path) => File.Exists(path) ? File.GetLastWriteTimeUtc(path).Ticks : 0;
 
@@ -128,7 +130,8 @@ internal static class SettingsFile
     }
 
     private static SettingsSaveResult Write(
-        string path, SettingsDocument doc, long? expectedLastWrite, bool replaceBackup, Action<Stream, byte[]> write)
+        string path, SettingsDocument doc, long? expectedLastWrite, bool replaceBackup, Action<Stream, byte[]> write,
+        Action<TimeSpan> waitBeforeRetry)
     {
         var bytes = Utf8.GetBytes(SettingsWriter.ToYaml(doc));
         IReadOnlyList<string> errors = [];
@@ -150,7 +153,7 @@ internal static class SettingsFile
                 KeepMode(path, temp);
                 KeepBackup(path, replaceBackup);
                 return true;
-            });
+            }, waitBeforeRetry);
             return new SettingsSaveResult
             {
                 Saved = saved,

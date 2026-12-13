@@ -312,22 +312,23 @@ public sealed class SettingsFileTests : IDisposable
     }
 
     [Fact]
-    public async Task Save_FileHeldOpenBriefly_RetriesAndSaves()
+    public void Save_FileHeldOpenBriefly_RetriesAndSaves()
     {
         File.WriteAllText(_path, Valid);
         var opened = SettingsFile.Open(_path);
         opened.Document!.PollMinutes = 5;
         var held = new FileStream(_path, FileMode.Open, FileAccess.Read, FileShare.Read);
-        var release = Task.Run(async () =>
-        {
-            await Task.Delay(100);
-            await held.DisposeAsync();
-        });
+        var waits = 0;
 
-        var result = SettingsFile.Save(_path, opened.Document, opened.LastWrite);
-        await release;
+        var result = SettingsFile.Save(_path, opened.Document, opened.LastWrite, (stream, bytes) => stream.Write(bytes), _ =>
+        {
+            waits++;
+            held.Dispose();
+        });
+        held.Dispose();
 
         Assert.True(result.Saved, string.Join("; ", result.Errors));
+        Assert.Equal(OperatingSystem.IsWindows() ? 1 : 0, waits);
         Assert.Equal(SettingsWriter.ToYaml(opened.Document), File.ReadAllText(_path));
         Assert.Equal([_path, BakPath], Directory.GetFiles(_dir).Order());
     }

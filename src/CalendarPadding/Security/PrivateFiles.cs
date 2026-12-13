@@ -21,7 +21,12 @@ internal static class PrivateFiles
 
     // Calls beforeMove with the path of the written and closed temp file. When it returns false, the temp file is deleted,
     // the file at path is left as it was, and this returns false.
-    public static bool WriteAtomically(string path, Action<Stream> writeContent, Func<string, bool> beforeMove)
+    public static bool WriteAtomically(string path, Action<Stream> writeContent, Func<string, bool> beforeMove) =>
+        WriteAtomically(path, writeContent, beforeMove, Thread.Sleep);
+
+    // waitBeforeRetry waits before each new try to replace a file another program holds open.
+    internal static bool WriteAtomically(
+        string path, Action<Stream> writeContent, Func<string, bool> beforeMove, Action<TimeSpan> waitBeforeRetry)
     {
         var fullPath = Path.GetFullPath(path);
         var directory = Path.GetDirectoryName(fullPath);
@@ -43,7 +48,7 @@ internal static class PrivateFiles
                 File.Delete(temp);
                 return false;
             }
-            MoveOver(temp, fullPath);
+            MoveOver(temp, fullPath, waitBeforeRetry);
             return true;
         }
         catch
@@ -54,7 +59,7 @@ internal static class PrivateFiles
     }
 
     // Moves source over target. While another program holds target open, tries again a few times before throwing.
-    private static void MoveOver(string source, string target)
+    private static void MoveOver(string source, string target, Action<TimeSpan> waitBeforeRetry)
     {
         for (var attempt = 1; ; attempt++)
         {
@@ -65,7 +70,7 @@ internal static class PrivateFiles
             }
             catch (Exception ex) when (attempt < Constants.ReplaceFileAttempts && IsHeldOpen(ex))
             {
-                Thread.Sleep(Constants.ReplaceFileRetryMilliseconds);
+                waitBeforeRetry(TimeSpan.FromMilliseconds(Constants.ReplaceFileRetryMilliseconds));
             }
         }
     }

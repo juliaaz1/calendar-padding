@@ -10,7 +10,7 @@ namespace CalendarPadding.Window;
 
 // Answers the settings page's messages. Each request is JSON {id, type, ...}; each reply is {id, ok, error?, ...}.
 // processEnv reads this computer's environment variables. nonce is the value the page was served with; requests without it
-// are refused. startWait is how long start waits to see the service run.
+// are refused. startWait is how long start waits to see the service run, counted in polls; pollWait waits between polls.
 internal sealed class SettingsBridge(
     BridgePaths paths,
     IClock clock,
@@ -20,10 +20,14 @@ internal sealed class SettingsBridge(
     GoogleClientSecretStore googleSecret,
     Func<string, string?> processEnv,
     string nonce,
-    TimeSpan? startWait = null)
+    TimeSpan? startWait = null,
+    Func<TimeSpan, CancellationToken, Task>? pollWait = null)
 {
     private static readonly InstantPattern StatusTime = InstantPattern.CreateWithInvariantCulture(Constants.StatusTimeFormat);
-    private readonly TimeSpan _startWait = startWait ?? TimeSpan.FromMilliseconds(BridgeConstants.StartWaitMilliseconds);
+    private static readonly TimeSpan StartPoll = TimeSpan.FromMilliseconds(BridgeConstants.StartPollMilliseconds);
+    private readonly int _startPolls =
+        (int)Math.Ceiling((startWait ?? TimeSpan.FromMilliseconds(BridgeConstants.StartWaitMilliseconds)) / StartPoll);
+    private readonly Func<TimeSpan, CancellationToken, Task> _pollWait = pollWait ?? ((wait, ct) => Task.Delay(wait, ct));
     private readonly Lock _gate = new();
     private bool _removing;
     private volatile bool _dirty;
@@ -552,9 +556,8 @@ internal sealed class SettingsBridge(
     // Waits until the service has checked since started, the started process ends, a service seen running stops, or the wait is over.
     private async Task<StartOutcome> WaitForStartAsync(ILaunchedProcess? child, Instant started, CancellationToken ct)
     {
-        var deadline = DateTime.UtcNow + _startWait;
         var seenRunning = false;
-        while (true)
+        for (var polls = 0; ; polls++)
         {
             var running = IsRunningOrFalse();
             if (child is { HasExited: true } || (seenRunning && !running))
@@ -566,11 +569,11 @@ internal sealed class SettingsBridge(
             {
                 return StartOutcome.Running;
             }
-            if (DateTime.UtcNow >= deadline)
+            if (polls >= _startPolls)
             {
                 return running ? StartOutcome.Running : StartOutcome.StillStarting;
             }
-            await Task.Delay(TimeSpan.FromMilliseconds(BridgeConstants.StartPollMilliseconds), ct);
+            await _pollWait(StartPoll, ct);
         }
     }
 
