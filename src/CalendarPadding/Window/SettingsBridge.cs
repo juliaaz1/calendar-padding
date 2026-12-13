@@ -87,9 +87,12 @@ internal sealed class SettingsBridge(
         }
         catch (Exception ex)
         {
-            return Failed(ErrorText.Describe(ex));
+            return Failed(PlainError(ex));
         }
     }
+
+    // ex in the words the status line uses for a check error.
+    private static string PlainError(Exception ex) => StatusText.ForCheckError(ErrorText.Describe(ex))!;
 
     private BridgeReply Open()
     {
@@ -514,7 +517,7 @@ internal sealed class SettingsBridge(
         {
             var state = Background();
             state.Ok = false;
-            state.Error = string.Format(BridgeConstants.BackgroundOnStartFailed, ErrorText.Describe(ex));
+            state.Error = string.Format(BridgeConstants.BackgroundOnStartFailed, PlainError(ex));
             return state;
         }
         catch (PaddingConfigurationException ex)
@@ -524,7 +527,7 @@ internal sealed class SettingsBridge(
         catch (Exception ex)
         {
             return Failed(string.Format(
-                enabled ? BridgeConstants.BackgroundOnFailed : BridgeConstants.BackgroundOffFailed, ErrorText.Describe(ex)));
+                enabled ? BridgeConstants.BackgroundOnFailed : BridgeConstants.BackgroundOffFailed, PlainError(ex)));
         }
         using (child)
         {

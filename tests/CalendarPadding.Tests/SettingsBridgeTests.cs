@@ -838,6 +838,27 @@ public sealed class SettingsBridgeTests : IDisposable
     }
 
     [Fact]
+    public async Task CountBlocks_NetworkFailure_IsTheStatusLineText()
+    {
+        _blocks.Failure = new HttpRequestException("No such host is known.");
+
+        AssertError(await Send(Bridge(), """{"id":40,"type":"countBlocks"}"""), 40, BridgeConstants.CalendarUnreachable);
+    }
+
+    [Fact]
+    public async Task SetBackground_NetworkFailure_IsTheStatusLineText()
+    {
+        _service.BackgroundFailure = new TimeoutException();
+        var failed = await Send(Bridge(), """{"id":41,"type":"setBackground","enabled":false}""");
+        _service.BackgroundFailure = null;
+        _service.StartFailure = new TimeoutException();
+        var startFailed = await Send(Bridge(), """{"id":42,"type":"setBackground","enabled":true}""");
+
+        AssertError(failed, 41, string.Format(BridgeConstants.BackgroundOffFailed, BridgeConstants.CalendarUnreachable));
+        AssertError(startFailed, 42, string.Format(BridgeConstants.BackgroundOnStartFailed, BridgeConstants.CalendarUnreachable));
+    }
+
+    [Fact]
     public async Task RemoveAll_RemovesAndReturnsCount()
     {
         _blocks.Count = 3;
