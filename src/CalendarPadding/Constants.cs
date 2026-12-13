@@ -221,6 +221,7 @@ public static class Constants
     public const string IcsNoEventReadableFormat = "None of the {0} ICS events could be read.";
     public const string CalendarReadTimedOutFormat = "The calendar did not answer within {0} seconds.";
     public const string RedirectNotFollowedFormat = "The calendar server answered {0} with an address that is not followed.";
+    public const string CalendarAnswerUnreadableMessage = "The calendar's answer could not be read. It will try again at the next check.";
     public const string IcsEmptyBodyMessage = "The calendar link returned nothing. Check the link in settings.";
     public const string CalDavNotACalendarMessage = "The CalDAV server's answer is not a calendar. Check the calendar URL in settings.";
     public const string CalDavNoObjectReadableFormat = "None of the {0} items in the CalDAV calendar could be read.";
