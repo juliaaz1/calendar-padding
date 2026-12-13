@@ -402,7 +402,87 @@ public sealed class GraphClientTests
         Assert.True(body.Produced <= Constants.MaxCalendarResponseBytes + Constants.BytesPerMegabyte, $"Read {body.Produced} bytes.");
     }
 
-    private static readonly TimeSpan ShortAttemptTimeout = TimeSpan.FromMilliseconds(200);
+    private static readonly TimeSpan AttemptTimeout = TimeSpan.FromSeconds(Constants.GraphAttemptTimeoutSeconds);
+
+    // A clock that moves only when Advance is called. Its timers fire when Advance passes their due time.
+    private sealed class ManualTime(DateTimeOffset start) : TimeProvider
+    {
+        private readonly Lock _gate = new();
+        private readonly List<ManualTimer> _timers = [];
+        private DateTimeOffset _now = start;
+
+        public override DateTimeOffset GetUtcNow()
+        {
+            lock (_gate)
+            {
+                return _now;
+            }
+        }
+
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+        {
+            var timer = new ManualTimer(this, callback, state);
+            timer.Change(dueTime, period);
+            return timer;
+        }
+
+        public void Advance(TimeSpan by)
+        {
+            List<ManualTimer> due;
+            lock (_gate)
+            {
+                _now += by;
+                due = _timers.Where(t => t.Due <= _now).ToList();
+                _timers.RemoveAll(due.Contains);
+            }
+            foreach (var timer in due)
+            {
+                timer.Fire();
+            }
+        }
+
+        private void Schedule(ManualTimer timer, TimeSpan dueTime)
+        {
+            lock (_gate)
+            {
+                _timers.Remove(timer);
+                if (dueTime != Timeout.InfiniteTimeSpan)
+                {
+                    timer.Due = _now + dueTime;
+                    _timers.Add(timer);
+                }
+            }
+        }
+
+        private void Unschedule(ManualTimer timer)
+        {
+            lock (_gate)
+            {
+                _timers.Remove(timer);
+            }
+        }
+
+        private sealed class ManualTimer(ManualTime time, TimerCallback callback, object? state) : ITimer
+        {
+            public DateTimeOffset Due { get; set; }
+
+            public bool Change(TimeSpan dueTime, TimeSpan period)
+            {
+                time.Schedule(this, dueTime);
+                return true;
+            }
+
+            public void Fire() => callback(state);
+
+            public void Dispose() => time.Unschedule(this);
+
+            public ValueTask DisposeAsync()
+            {
+                Dispose();
+                return ValueTask.CompletedTask;
+            }
+        }
+    }
 
     private sealed class SlowHandler(Func<int, CancellationToken, Task<HttpResponseMessage>> respond) : HttpMessageHandler
     {
@@ -412,14 +492,18 @@ public sealed class GraphClientTests
             respond(++_count, ct);
     }
 
-    private sealed class HangingContent : HttpContent
+    // A body that calls onRead when it starts to be read and then waits until the read is cancelled.
+    private sealed class HangingContent(Action onRead) : HttpContent
     {
         protected override Task SerializeToStreamAsync(Stream stream, System.Net.TransportContext? context) =>
             SerializeToStreamAsync(stream, context, CancellationToken.None);
 
         protected override async Task SerializeToStreamAsync(
-            Stream stream, System.Net.TransportContext? context, CancellationToken cancellationToken) =>
+            Stream stream, System.Net.TransportContext? context, CancellationToken cancellationToken)
+        {
+            onRead();
             await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+        }
 
         protected override bool TryComputeLength(out long length)
         {
@@ -429,13 +513,15 @@ public sealed class GraphClientTests
     }
 
     private static GraphClient CreateSlow(
-        Func<int, CancellationToken, Task<HttpResponseMessage>> respond, Func<TimeSpan, CancellationToken, Task>? delay = null) =>
+        ManualTime time,
+        Func<int, CancellationToken, Task<HttpResponseMessage>> respond,
+        Func<TimeSpan, CancellationToken, Task>? delay = null) =>
         new(GraphClient.CreateHttpClient(
             new FakeTokenProvider(),
             new SlowHandler(respond),
-            new FixedTime(Now),
+            time,
             delay ?? ((_, _) => Task.CompletedTask),
-            ShortAttemptTimeout));
+            AttemptTimeout));
 
     private static HttpResponseMessage Json(HttpStatusCode status, string json) =>
         new(status) { Content = new StringContent(json, System.Text.Encoding.UTF8, "application/json") };
@@ -452,11 +538,17 @@ public sealed class GraphClientTests
     [Fact]
     public async Task Get_RetryWaitLongerThanTheAttemptTimeout_StillSendsAgain()
     {
+        var time = new ManualTime(Now);
         var client = CreateSlow(
+            time,
             (count, _) => Task.FromResult(count == 1
                 ? new HttpResponseMessage(HttpStatusCode.TooManyRequests)
                 : Json(HttpStatusCode.OK, EmptyPage)),
-            (_, ct) => Task.Delay(ShortAttemptTimeout * 3, ct));
+            (_, _) =>
+            {
+                time.Advance(AttemptTimeout * 3);
+                return Task.CompletedTask;
+            });
 
         var page = await ReadPage(client);
 
@@ -466,8 +558,10 @@ public sealed class GraphClientTests
     [Fact]
     public async Task Get_AttemptWithoutAnAnswer_TimesOut()
     {
-        var client = CreateSlow(async (_, ct) =>
+        var time = new ManualTime(Now);
+        var client = CreateSlow(time, async (_, ct) =>
         {
+            time.Advance(AttemptTimeout);
             await Task.Delay(Timeout.InfiniteTimeSpan, ct);
             return new HttpResponseMessage(HttpStatusCode.OK);
         });
@@ -478,9 +572,26 @@ public sealed class GraphClientTests
     }
 
     [Fact]
+    public async Task Get_AttemptJustUnderTheTimeout_IsAnswered()
+    {
+        var time = new ManualTime(Now);
+        var client = CreateSlow(time, (_, _) =>
+        {
+            time.Advance(AttemptTimeout - TimeSpan.FromTicks(1));
+            return Task.FromResult(Json(HttpStatusCode.OK, EmptyPage));
+        });
+
+        var page = await ReadPage(client);
+
+        Assert.NotNull(page);
+    }
+
+    [Fact]
     public async Task Get_BodyThatNeverEnds_TimesOut()
     {
-        var client = CreateSlow((_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new HangingContent() }));
+        var time = new ManualTime(Now);
+        var client = CreateSlow(time, (_, _) => Task.FromResult(
+            new HttpResponseMessage(HttpStatusCode.OK) { Content = new HangingContent(() => time.Advance(AttemptTimeout)) }));
 
         var ex = await Assert.ThrowsAsync<TaskCanceledException>(() => ReadPage(client));
 
@@ -492,6 +603,7 @@ public sealed class GraphClientTests
     {
         using var cts = new CancellationTokenSource();
         var client = CreateSlow(
+            new ManualTime(Now),
             (_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.ServiceUnavailable)),
             async (_, ct) =>
             {
@@ -510,7 +622,7 @@ public sealed class GraphClientTests
     public async Task Get_CallerCancelsDuringAnAttempt_StopsWithoutATimeout()
     {
         using var cts = new CancellationTokenSource();
-        var client = CreateSlow(async (_, ct) =>
+        var client = CreateSlow(new ManualTime(Now), async (_, ct) =>
         {
             await cts.CancelAsync();
             await Task.Delay(Timeout.InfiniteTimeSpan, ct);
