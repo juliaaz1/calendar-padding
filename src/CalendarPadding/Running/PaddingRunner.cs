@@ -124,6 +124,7 @@ public sealed class PaddingRunner(
             {
                 await work.MarkOwnAsync(id, ct);
             }
+            var kept = BlocksKept(existing, plan);
             var created = new HashSet<BlockTag>();
             var completed = false;
             try
@@ -139,7 +140,7 @@ public sealed class PaddingRunner(
             {
                 if (checkRepeats)
                 {
-                    RememberPoll(created, repeats, existing.Count, completed);
+                    RememberPoll(created, repeats, kept + created.Count, completed);
                 }
             }
         }
@@ -409,6 +410,13 @@ public sealed class PaddingRunner(
     // The events with the tag removed from each tagged event that is not this app's own block.
     private List<CalendarEvent> OwnTagsOnly(IReadOnlyList<CalendarEvent> events) =>
         events.Select(e => e.Tag is null || BlockPlanner.IsOwnBlock(e, settings) ? e : e with { Tag = null }).ToList();
+
+    // The number of existing blocks the plan does not delete, plus the blocks it moves in from other dates.
+    private static int BlocksKept(IReadOnlyList<ExistingBlock> existing, ReconcilePlan plan)
+    {
+        var ids = existing.Select(b => b.EventId).ToHashSet(StringComparer.Ordinal);
+        return ids.Count - plan.Delete.Count(ids.Contains) + plan.Update.Count(u => !ids.Contains(u.EventId));
+    }
 
     // The IDs of the blocks without an owner stamp that the plan does not delete.
     private static List<string> KeptWithoutOwner(IEnumerable<ExistingBlock> blocks, ReconcilePlan plan)

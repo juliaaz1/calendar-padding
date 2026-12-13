@@ -969,6 +969,50 @@ public sealed class PaddingRunnerTests
     }
 
     [Fact]
+    public async Task RunPoll_DayFullBlocksRemovedThenNeededAgain_AreCreatedWithoutStopping()
+    {
+        var work = new FakeWorkCalendar();
+        work.Add(Meeting("m1", "2026-12-08 09:00", "2026-12-08 10:00"));
+        work.Add(Meeting("m2", "2026-12-08 13:00", "2026-12-08 14:00"));
+        var runner = LimitRunner(work);
+
+        var first = await runner.RunPollAsync(CancellationToken.None);
+        var second = await runner.RunPollAsync(CancellationToken.None);
+        work.Remove("m2");
+        var removed = await runner.RunPollAsync(CancellationToken.None);
+        work.Add(Meeting("m2", "2026-12-08 13:00", "2026-12-08 14:00"));
+        var again = await runner.RunPollAsync(CancellationToken.None);
+
+        Assert.Equal(new RunResult(3, 0, 0, false, null), first);
+        Assert.Equal(new RunResult(0, 0, 0, false, null), second);
+        Assert.Equal(new RunResult(0, 0, 3, false, null), removed);
+        Assert.Equal(new RunResult(3, 0, 0, false, null), again);
+        Assert.Equal(3, DayFullBlocks(work).Count);
+    }
+
+    [Fact]
+    public async Task RunPoll_MirrorsRemovedAfterAnEmptyReadThenNeededAgain_AreCreatedWithoutStopping()
+    {
+        var work = new FakeWorkCalendar();
+        var events = Weekly("personal", "p", "Dentist", 3);
+        var personal = new FakeExtraCalendar("personal", events);
+        var runner = Runner(work, new StringWriter(), personal);
+
+        var first = await runner.RunPollAsync(CancellationToken.None);
+        var second = await runner.RunPollAsync(CancellationToken.None);
+        var saved = events.ToList();
+        events.Clear();
+        var removed = await runner.RunPollAsync(CancellationToken.None);
+        events.AddRange(saved);
+        var again = await runner.RunPollAsync(CancellationToken.None);
+
+        Assert.Equal(new RunResult(3, 0, 0, false, null), first);
+        Assert.Equal(new RunResult(0, 0, 0, false, null), second);
+        Assert.Equal(new RunResult(0, 0, 3, false, null), removed);
+        Assert.Equal(new RunResult(3, 0, 0, false, null), again);
+    }
+
+    [Fact]
     public async Task RunOnce_ExtraReadIncomplete_KeepsDayFullBlocksAsTheyAre()
     {
         var work = new FakeWorkCalendar();
