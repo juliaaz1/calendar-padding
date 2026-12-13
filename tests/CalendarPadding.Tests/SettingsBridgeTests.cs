@@ -443,6 +443,43 @@ public sealed class SettingsBridgeTests : IDisposable
         Assert.Equal("home", reply.GetProperty("needsSignIn")[0].GetString());
         Assert.False(Flag(reply, "stale"));
         Assert.False(reply.TryGetProperty("folderError", out _));
+        Assert.False(reply.TryGetProperty("backgroundOn", out _));
+    }
+
+    [Fact]
+    public async Task Status_BackgroundOnButNotRunning_SaysSo()
+    {
+        _service.BackgroundEnabled = true;
+        _service.Status = new RunStatus("2026-12-10T12:28:00Z", true, 0, 0, 0, null, 2, 4242);
+
+        var reply = await Send(Bridge(), """{"id":15,"type":"status"}""");
+
+        Assert.Equal("stopped", Text(reply, "state"));
+        Assert.True(Flag(reply, "backgroundOn"));
+    }
+
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(false, false)]
+    public async Task Status_RunningOrBackgroundOff_LeavesBackgroundOnOut(bool running, bool backgroundEnabled)
+    {
+        _service.Running = running;
+        _service.BackgroundEnabled = backgroundEnabled;
+
+        var reply = await Send(Bridge(), """{"id":15,"type":"status"}""");
+
+        Assert.False(reply.TryGetProperty("backgroundOn", out _));
+    }
+
+    [Fact]
+    public async Task Status_BackgroundCannotBeRead_LeavesBackgroundOnOut()
+    {
+        _service.ReadBackgroundFailure = new IOException("no registry");
+
+        var reply = await Send(Bridge(), """{"id":15,"type":"status"}""");
+
+        AssertOk(reply, 15);
+        Assert.False(reply.TryGetProperty("backgroundOn", out _));
     }
 
     [Fact]
@@ -1807,7 +1844,9 @@ public sealed class SettingsBridgeTests : IDisposable
             return Launched;
         }
 
-        public BackgroundState ReadBackground() =>
+        public Exception? ReadBackgroundFailure { get; set; }
+
+        public BackgroundState ReadBackground() => ReadBackgroundFailure is not null ? throw ReadBackgroundFailure :
             new(BackgroundEnabled || OtherPath is not null, BackgroundEnabled, BackgroundEnabled ? null : OtherPath);
 
         public ILaunchedProcess? SetBackground(bool enabled)

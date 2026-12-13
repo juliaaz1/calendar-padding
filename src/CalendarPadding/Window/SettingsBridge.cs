@@ -229,6 +229,7 @@ internal sealed class SettingsBridge(
             PollMinutes = status?.PollMinutes,
             NeedsSignIn = status?.NeedsSignIn,
             Stale = IsStale(status),
+            BackgroundOn = !running && EnabledHereOrFalse() ? true : null,
             FolderError = folderError,
             DataFolder = paths.ServiceDataFolder
         };

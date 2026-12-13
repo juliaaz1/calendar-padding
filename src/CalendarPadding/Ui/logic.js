@@ -454,6 +454,7 @@
     }
 
     // The service line in the title bar. tone is ok, bad or off. A last check older than the stale limit (the longer of two polls and five minutes) counts as not running.
+    // A service that isn't running while Run in the background is on reads as bad, unless a settings or check error says why.
     function statusLine(status, nowMs) {
         if (!status) {
             return { tone: 'off', text: 'Checking whether calendar padding is running.' };
@@ -467,6 +468,9 @@
         const prefix = running ? 'Running.' : 'Not running.';
         if (status.settingsError) {
             return { tone: 'bad', text: prefix + ' Your saved settings are not in use: ' + status.settingsError };
+        }
+        if (!running && status.backgroundOn && status.lastCheckOk !== false) {
+            return { tone: 'bad', text: 'Run in the background is on, but calendar padding isn’t running. Press Start under General.' };
         }
         if (status.signedInSinceCheck || status.settingsSavedSinceCheck) {
             const done = status.signedInSinceCheck ? ' Signed in.' : ' Settings saved.';

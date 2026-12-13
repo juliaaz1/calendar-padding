@@ -59,6 +59,8 @@ internal sealed class BridgeReply
     public int? PollMinutes { get; set; }
     public string[]? NeedsSignIn { get; set; }
     public bool? Stale { get; set; }
+    // True when Run in the background is on for this copy and the service isn't running.
+    public bool? BackgroundOn { get; set; }
     public string? FolderError { get; set; }
     public string? DataFolder { get; set; }
 
