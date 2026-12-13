@@ -637,7 +637,8 @@
         applyOpen(reply);
         state.section = 'rules';
         render('nav-rules');
-        setNotice('Started from the defaults. Your old file is kept as ' + backupPath() + '.');
+        setNotice('Started from the defaults. Your old file is kept as ' + backupPath() + '.'
+            + (reply.stopped ? ' Calendar padding was stopped. Press Start when your settings are ready.' : ''));
         refreshSignedIn();
         refreshBackground();
     }

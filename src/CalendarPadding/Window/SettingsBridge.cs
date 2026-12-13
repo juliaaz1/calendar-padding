@@ -184,17 +184,23 @@ internal sealed class SettingsBridge(
     // Stops a running service first, so it doesn't apply the defaults to the calendar.
     private BridgeReply StartFromDefaults()
     {
-        if (IsRunningOrFalse() && !service.TryStop())
+        var wasRunning = IsRunningOrFalse();
+        if (wasRunning && !service.TryStop())
         {
             return new BridgeReply { Ok = false, Error = BridgeConstants.DefaultsNotWritten, Running = true };
         }
+        bool? stopped = wasRunning ? true : null;
         var saved = SettingsFile.StartFromDefaults(paths.SettingsFile);
         if (!saved.Saved)
         {
-            return new BridgeReply { Ok = true, Saved = false, Errors = FieldErrors.From(saved.Errors, null), LastWrite = Ticks(saved.NewLastWrite) };
+            return new BridgeReply
+            {
+                Ok = true, Saved = false, Stopped = stopped, Errors = FieldErrors.From(saved.Errors, null), LastWrite = Ticks(saved.NewLastWrite)
+            };
         }
         var reply = Open();
         reply.Saved = true;
+        reply.Stopped = stopped;
         return reply;
     }
 

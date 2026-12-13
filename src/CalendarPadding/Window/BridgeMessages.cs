@@ -41,6 +41,8 @@ internal sealed class BridgeReply
     // The connection values set by environment variables on this computer.
     public List<EnvironmentValue>? ConnectionEnvironment { get; set; }
     public bool? Saved { get; set; }
+    // True when Start from the defaults stopped a running service.
+    public bool? Stopped { get; set; }
     public bool? ChangedOnDisk { get; set; }
 
     public string? State { get; set; }

@@ -396,6 +396,7 @@ public sealed class SettingsBridgeTests : IDisposable
             File.GetLastWriteTimeUtc(SettingsPath).Ticks.ToString(System.Globalization.CultureInfo.InvariantCulture),
             Text(reply, "lastWrite"));
         Assert.Equal(0, _service.Stops);
+        Assert.False(reply.TryGetProperty("stopped", out _));
     }
 
     [Fact]
@@ -410,6 +411,7 @@ public sealed class SettingsBridgeTests : IDisposable
         Assert.True(Flag(reply, "saved"));
         Assert.Equal(1, _service.Stops);
         Assert.False(_service.Running);
+        Assert.True(Flag(reply, "stopped"));
     }
 
     [Fact]
