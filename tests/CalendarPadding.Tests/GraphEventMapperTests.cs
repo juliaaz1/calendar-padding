@@ -83,6 +83,29 @@ public sealed class GraphEventMapperTests
         Assert.Null(GraphEventMapper.Map(badEnd, "work", Chicago));
     }
 
+    [Theory]
+    [InlineData("Pacific Standard Time", "UTC")]
+    [InlineData("UTC", "W. Europe Standard Time")]
+    public void Map_TimeInAnotherZone_ReturnsNull(string startZone, string endZone)
+    {
+        var e = Timed();
+        e.Start = new DateTimeTimeZone { DateTime = "2026-12-08T07:00:00.0000000", TimeZone = startZone };
+        e.End = new DateTimeTimeZone { DateTime = "2026-12-08T16:30:00.0000000", TimeZone = endZone };
+
+        Assert.Null(GraphEventMapper.Map(e, "work", Chicago));
+    }
+
+    [Theory]
+    [InlineData("utc")]
+    [InlineData(null)]
+    public void Map_UtcOrNoZone_IsReadAsUtc(string? zone)
+    {
+        var e = Timed();
+        e.Start = new DateTimeTimeZone { DateTime = "2026-12-08T15:00:00.0000000", TimeZone = zone };
+
+        Assert.Equal(Instant.FromUtc(2026, 12, 8, 15, 0), GraphEventMapper.Map(e, "work", Chicago)!.Start);
+    }
+
     [Fact]
     public void Map_TaggedBlock_HasTag()
     {

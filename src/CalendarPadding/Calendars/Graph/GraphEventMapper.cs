@@ -65,9 +65,12 @@ public static class GraphEventMapper
     private static bool IsMeeting(Event e) =>
         e.IsOrganizer == false || e.Attendees?.Any(a => a.Type != AttendeeType.Resource) == true;
 
+    // The time, or null when it is missing, cannot be parsed or is given in a zone other than UTC.
     private static Instant? ParseUtc(DateTimeTimeZone? value)
     {
         if (value?.DateTime is null
+            || (value.TimeZone is not null
+                && !string.Equals(value.TimeZone, Constants.GraphUtcTimeZone, StringComparison.OrdinalIgnoreCase))
             || !DateTime.TryParse(
                 value.DateTime,
                 CultureInfo.InvariantCulture,
