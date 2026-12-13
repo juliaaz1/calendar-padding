@@ -23,6 +23,7 @@ internal static class SettingsCommand
             }
         });
         Func<string, string?> getEnv = Environment.GetEnvironmentVariable;
+        Directory.SetCurrentDirectory(WorkingFolder(openedByDoubleClick, Environment.CurrentDirectory, Environment.ProcessPath));
         var paths = BridgePaths.Resolve(getEnv, Environment.CurrentDirectory, Environment.ProcessPath);
         var stores = new TokenStoreFactory(getEnv, loggerFactory.CreateLogger<TokenStoreFactory>());
         var nonce = BridgeNonce.Create();
@@ -52,4 +53,11 @@ internal static class SettingsCommand
         }
         return exitCode;
     }
+
+    // The folder relative settings and data paths start from: the program's folder when opened by a double-click and
+    // its location is known, else the current folder.
+    internal static string WorkingFolder(bool openedByDoubleClick, string currentDirectory, string? exePath) =>
+        openedByDoubleClick && exePath is not null && Path.GetDirectoryName(Path.GetFullPath(exePath)) is { Length: > 0 } folder
+            ? folder
+            : currentDirectory;
 }
