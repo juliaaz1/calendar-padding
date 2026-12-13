@@ -1109,6 +1109,24 @@ public sealed class SettingsBridgeTests : IDisposable
             && Text(e, "message") == string.Format(EnvironmentText.VariableNotSet, "FAMILY_PASS"));
     }
 
+    // The page shows an error in the slot whose path equals the error's path. The calendar editor builds the slot paths
+    // of its variable fields from the editor path extraCalendars[i].
+    [Theory]
+    [InlineData("urlEnv")]
+    [InlineData("usernameEnv")]
+    [InlineData("passwordEnv")]
+    public void CalendarEditor_GivesEachVariableFieldTheErrorPathTheBridgeUses(string setting)
+    {
+        using var stream = typeof(SettingsBridge).Assembly.GetManifestResourceStream("CalendarPadding.Ui.calendars.js")!;
+        var script = new StreamReader(stream).ReadToEnd();
+
+        var start = script.IndexOf($"'{setting}', {{", StringComparison.Ordinal);
+        var options = script[start..script.IndexOf('}', start)];
+
+        Assert.Equal(start, script.LastIndexOf($"'{setting}', {{", StringComparison.Ordinal));
+        Assert.Contains($"path: path + '.{setting}'", options);
+    }
+
     [Theory]
     [InlineData("CalDav", "http://caldav.example.com/family", "extraCalendars[0].urlEnv")]
     [InlineData("Ics", "http://example.com/school.ics", "extraCalendars[0].urlEnv")]
