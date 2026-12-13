@@ -109,7 +109,7 @@ public sealed class PaddingRunnerTests
     }
 
     [Fact]
-    public async Task RunOnce_ExtraCalendarReadFails_SkipsReconcile()
+    public async Task RunOnce_ExtraCalendarReadFails_PadsTheRestAndReportsTheError()
     {
         var work = new FakeWorkCalendar();
         work.Add(Gym());
@@ -117,9 +117,62 @@ public sealed class PaddingRunnerTests
 
         var result = await Runner(work, new StringWriter(), extra).RunOnceAsync(false, CancellationToken.None);
 
-        Assert.True(result.Skipped);
-        Assert.NotNull(result.SkipReason);
-        Assert.Empty(work.Calls);
+        Assert.Equal(new RunResult(2, 0, 0, false, null), result with { CalendarErrors = null });
+        Assert.Equal([new CalendarError("personal", nameof(InvalidOperationException))], result.CalendarErrors!);
+    }
+
+    [Fact]
+    public async Task RunOnce_ExtraCalendarReadFails_KeepsItsBlocksAndDayFullBlocks()
+    {
+        var work = new FakeWorkCalendar();
+        work.Add(Meeting("m1", "2026-12-08 09:00", "2026-12-08 10:00"));
+        work.Add(Meeting("m2", "2026-12-08 15:00", "2026-12-08 16:00"));
+        var personal = new FakeExtraCalendar("personal", [Event("p1", "2026-12-08 11:00", "2026-12-08 12:00", "Dentist", "personal")]);
+        await LimitRunner(work, 2, personal).RunOnceAsync(false, CancellationToken.None);
+        var before = work.Events.Where(e => e.Tag is not null).ToList();
+        work.Add(Gym(start: "2026-12-10 18:00", end: "2026-12-10 19:00"));
+        var logger = new CapturingLogger<PaddingRunner>();
+        var failing = new PaddingRunner(
+            work, [new FakeExtraCalendar("personal", null, fails: true)], LimitSettings(), Clock, logger, new StringWriter());
+
+        var result = await failing.RunOnceAsync(false, CancellationToken.None);
+
+        Assert.Equal(5, before.Count);
+        Assert.Equal(new RunResult(2, 0, 0, false, null), result with { CalendarErrors = null });
+        Assert.Equal("personal", Assert.Single(result.CalendarErrors!).Calendar);
+        Assert.All(before, b => Assert.Contains(b, work.Events));
+        Assert.Contains(logger.Warnings, m => m.Contains("personal") && m.Contains("kept"));
+    }
+
+    [Fact]
+    public async Task RunOnce_CalendarSkippedUntilSignedIn_KeepsItsBlocks()
+    {
+        var work = new FakeWorkCalendar();
+        var personal = new FakeExtraCalendar("personal", [Event("p1", "2026-12-08 10:00", "2026-12-08 11:00", "Dentist", "personal")]);
+        await Runner(work, new StringWriter(), personal).RunOnceAsync(false, CancellationToken.None);
+        work.Add(Gym());
+        work.Calls.Clear();
+        var skipping = new PaddingRunner(
+            work, [], Settings(), Clock, NullLogger<PaddingRunner>.Instance, new StringWriter(), skippedCalendars: ["personal"]);
+
+        var result = await skipping.RunOnceAsync(false, CancellationToken.None);
+
+        Assert.Equal(new RunResult(2, 0, 0, false, null), result);
+        Assert.All(work.Calls, c => Assert.StartsWith("create", c));
+        Assert.Single(work.Events, e => e.Tag?.SourceCalendarKey == "personal");
+    }
+
+    [Fact]
+    public async Task RunOnce_CalendarRemovedFromSettings_RemovesItsBlocks()
+    {
+        var work = new FakeWorkCalendar();
+        var personal = new FakeExtraCalendar("personal", [Event("p1", "2026-12-08 10:00", "2026-12-08 11:00", "Dentist", "personal")]);
+        await Runner(work, new StringWriter(), personal).RunOnceAsync(false, CancellationToken.None);
+
+        var result = await Runner(work, new StringWriter()).RunOnceAsync(false, CancellationToken.None);
+
+        Assert.Equal(new RunResult(0, 0, 1, false, null), result);
+        Assert.DoesNotContain(work.Events, e => e.Tag?.SourceCalendarKey == "personal");
     }
 
     [Fact]
@@ -159,7 +212,7 @@ public sealed class PaddingRunnerTests
     }
 
     [Fact]
-    public async Task RunOnce_ExtraCalendarTimesOut_SkipsAndLogsCalendarKey()
+    public async Task RunOnce_ExtraCalendarTimesOut_LogsCalendarKey()
     {
         var work = new FakeWorkCalendar();
         work.Add(Gym());
@@ -168,8 +221,8 @@ public sealed class PaddingRunnerTests
 
         var result = await runner.RunOnceAsync(false, CancellationToken.None);
 
-        Assert.True(result.Skipped);
-        Assert.Empty(work.Calls);
+        Assert.False(result.Skipped);
+        Assert.Equal(2, result.Created);
         Assert.Contains(logger.Messages, m => m.Contains("personal") && m.Contains(nameof(TaskCanceledException)));
         Assert.DoesNotContain(logger.Messages, m => m.Contains("Dentist"));
     }
@@ -188,7 +241,7 @@ public sealed class PaddingRunnerTests
 
         var result = await runner.RunOnceAsync(false, CancellationToken.None);
 
-        Assert.True(result.Skipped);
+        Assert.False(result.Skipped);
         Assert.Contains(logger.Messages, m => m.Contains("personal") && m.Contains("403") && m.Contains("ErrorAccessDenied"));
         Assert.DoesNotContain(logger.Messages, m => m.Contains("Dentist"));
     }
@@ -1491,13 +1544,28 @@ public sealed class PaddingRunnerTests
 
         var result = await Runner(work, new StringWriter(), expired, feed).RunOnceAsync(false, CancellationToken.None);
 
-        Assert.True(result.Skipped);
-        Assert.Equal("Reading calendar 'home' failed", result.SkipReason);
+        Assert.False(result.Skipped);
+        Assert.Null(result.SkipReason);
         Assert.Equal(
             [
                 new CalendarError("home", "The sign-in for 'home' has expired. Run: sign-in home", "expired"),
                 new CalendarError("feed", nameof(HttpRequestException))
             ],
+            result.CalendarErrors!);
+    }
+
+    [Fact]
+    public async Task RunOnce_WorkAndExtraReadsFail_SkipsAndKeepsEachReason()
+    {
+        var work = new FakeWorkCalendar { ReadFails = true };
+        var feed = new ThrowingCalendar("feed", new HttpRequestException("secret title Dentist"));
+
+        var result = await Runner(work, new StringWriter(), feed).RunOnceAsync(false, CancellationToken.None);
+
+        Assert.True(result.Skipped);
+        Assert.Equal("Reading calendar 'work' failed", result.SkipReason);
+        Assert.Equal(
+            [new CalendarError("work", nameof(HttpRequestException)), new CalendarError("feed", nameof(HttpRequestException))],
             result.CalendarErrors!);
     }
 

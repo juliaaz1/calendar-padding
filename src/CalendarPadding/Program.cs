@@ -285,5 +285,5 @@ PaddingRunner BuildRunner(PaddingSettings settings, List<string> needsSignIn)
     var work = new GraphCalendar(Constants.WorkCalendarKey, client, settings, loggerFactory.CreateLogger<GraphCalendar>());
     var extras = ExtraCalendarFactory.Create(settings, microsoft, tokenStores, extrasHttp, runEnv, loggerFactory, needsSignIn);
     return new PaddingRunner(
-        work, extras, settings, SystemClock.Instance, loggerFactory.CreateLogger<PaddingRunner>(), Console.Out);
+        work, extras, settings, SystemClock.Instance, loggerFactory.CreateLogger<PaddingRunner>(), Console.Out, needsSignIn);
 }

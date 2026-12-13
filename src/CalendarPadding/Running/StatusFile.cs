@@ -71,10 +71,13 @@ public sealed class StatusReporter(
     string dataDir, int pollMinutes, IClock clock, ILogger logger, IReadOnlyList<string>? needsSignIn = null,
     Func<SettingsProblem?>? settingsProblem = null)
 {
+    // A run with a calendar that failed is not ok.
     public void Report(RunResult result) =>
         StatusFile.Write(
             dataDir,
-            Build(!result.Skipped, result.Created, result.Updated, result.Deleted, result.SkipReason, result.CalendarErrors),
+            Build(
+                !result.Skipped && result.CalendarErrors is not { Count: > 0 },
+                result.Created, result.Updated, result.Deleted, result.SkipReason, result.CalendarErrors),
             logger);
 
     // A saved sign-in that could not be used is also kept as that calendar's error.

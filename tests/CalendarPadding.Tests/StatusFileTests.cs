@@ -62,6 +62,21 @@ public sealed class StatusFileTests : IDisposable
     }
 
     [Fact]
+    public async Task Status_RunWithACalendarThatFailed_IsNotOkAndKeepsItsReason()
+    {
+        var errors = new[] { CalendarError.For("home", new HttpRequestException("secret title Dentist")) };
+        var runner = Reporting(new StubRunner(new RunResult(2, 1, 0, false, null, errors)), NullLogger.Instance);
+
+        await runner.RunPollAsync(CancellationToken.None);
+
+        var status = StatusFile.Read(_dir)!;
+        Assert.False(status.Ok);
+        Assert.Null(status.Error);
+        Assert.Equal(2, status.Created);
+        Assert.Equal([new CalendarError("home", nameof(HttpRequestException))], status.CalendarErrors!);
+    }
+
+    [Fact]
     public async Task Status_SkippedRun_KeepsTheReasonOfEachCalendar()
     {
         var expired = new PaddingConfigurationException("The sign-in for 'work' has expired. Run: sign-in work") { SignIn = SignInFailure.Expired };

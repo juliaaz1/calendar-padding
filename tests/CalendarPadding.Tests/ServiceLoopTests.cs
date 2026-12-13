@@ -242,9 +242,13 @@ public sealed class ServiceLoopTests : IDisposable
         new("personal", "pgym", Local("2026-12-09 18:00"), Local("2026-12-09 19:00"), false, ShowAs.Busy, "Gym", [], null, null);
 
     private ServiceLoop LoopWithExtra(FakeWorkCalendar work, Func<bool> signedIn, Func<TimeSpan, CancellationToken, Task> delay) =>
-        new(s => new PaddingRunnerSeam(new PaddingRunner(
-                work, signedIn() ? [new FakeExtraCalendar("personal", [PersonalGym()])] : [], s, Clock,
-                NullLogger<PaddingRunner>.Instance, new StringWriter())),
+        new(s =>
+            {
+                var isSignedIn = signedIn();
+                return new PaddingRunnerSeam(new PaddingRunner(
+                    work, isSignedIn ? [new FakeExtraCalendar("personal", [PersonalGym()])] : [], s, Clock,
+                    NullLogger<PaddingRunner>.Instance, new StringWriter(), skippedCalendars: isSignedIn ? [] : ["personal"]));
+            },
             SettingsLoader.Load, _path, NullLogger.Instance, delay);
 
     private static int Blocks(FakeWorkCalendar work) => work.Events.Count(e => e.Tag is not null);
@@ -263,7 +267,7 @@ public sealed class ServiceLoopTests : IDisposable
     }
 
     [Fact]
-    public async Task Extra_SignOutRemovesItsBlocks_SignInBringsThemBack()
+    public async Task Extra_SignOutKeepsItsBlocks_SignInUsesThemAgain()
     {
         WriteSettings(Yaml(30, 2));
         var work = new FakeWorkCalendar();
@@ -280,8 +284,9 @@ public sealed class ServiceLoopTests : IDisposable
         await RunUntilStopped(LoopWithExtra(work, () => signedIn, delays.Delay));
 
         Assert.True(counts[0] > 2);
-        Assert.Equal(2, counts[1]);
+        Assert.Equal(counts[0], counts[1]);
         Assert.Equal(counts[0], counts[2]);
+        Assert.Equal(counts[0], work.Calls.Count);
     }
 
     [Fact]
@@ -304,7 +309,7 @@ public sealed class ServiceLoopTests : IDisposable
     }
 
     [Fact]
-    public async Task Extra_SignedInButReadFails_StillSkipsTheRun()
+    public async Task Extra_SignedInButReadFails_StillPadsWorkEvents()
     {
         var work = new FakeWorkCalendar();
         work.Add(Gym());
@@ -319,8 +324,9 @@ public sealed class ServiceLoopTests : IDisposable
 
         var result = await runner.RunPollAsync(CancellationToken.None);
 
-        Assert.True(result.Skipped);
-        Assert.Empty(work.Calls);
+        Assert.False(result.Skipped);
+        Assert.Equal(2, result.Created);
+        Assert.Equal("personal", Assert.Single(result.CalendarErrors!).Calendar);
     }
 
     private sealed class SkippingRunner(IServiceRunner inner, List<string> skipped) : IServiceRunner
@@ -343,7 +349,7 @@ public sealed class ServiceLoopTests : IDisposable
                 builds.Add(string.Join(",", skipped));
                 return new SkippingRunner(new PaddingRunnerSeam(new PaddingRunner(
                     work, signedIn() ? [new FakeExtraCalendar("personal", [PersonalGym()])] : [], s, Clock,
-                    NullLogger<PaddingRunner>.Instance, new StringWriter())), skipped);
+                    NullLogger<PaddingRunner>.Instance, new StringWriter(), skippedCalendars: skipped)), skipped);
             },
             SettingsLoader.Load, _path, logger ?? NullLogger.Instance, delay, (_, key) => check(key));
 

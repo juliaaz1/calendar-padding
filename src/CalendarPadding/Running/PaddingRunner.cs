@@ -16,13 +16,15 @@ public sealed record RunResult(
     public bool SomeMayRemain { get; init; }
 }
 
+// skippedCalendars are the keys of extra calendars that are in the settings but have no reader, such as one not signed in.
 public sealed class PaddingRunner(
     IWorkCalendar work,
     IReadOnlyList<ICalendarReader> extras,
     PaddingSettings settings,
     IClock clock,
     ILogger<PaddingRunner> logger,
-    TextWriter output) : IServiceRunner
+    TextWriter output,
+    IReadOnlyCollection<string>? skippedCalendars = null) : IServiceRunner
 {
     private static readonly Duration ReadMargin = Duration.FromDays(1);
     private static readonly Duration RemoveAllPast = Duration.FromDays(400);
@@ -57,15 +59,12 @@ public sealed class PaddingRunner(
         readers.AddRange(extras);
         var reads = readers.Select(r => ReadOneAsync(r, window, ct)).ToList();
         var results = await Task.WhenAll(reads);
-        var failed = results.FirstOrDefault(r => r.Events is null);
-        if (failed is not null)
-        {
-            return Skip(
-                string.Format(Constants.ReadingCalendarFailedFormat, failed.Key),
-                results.Where(r => r.Failure is not null).Select(r => CalendarError.For(r.Key, r.Failure!)).ToList());
-        }
-
+        var calendarErrors = results.Where(r => r.Failure is not null).Select(r => CalendarError.For(r.Key, r.Failure!)).ToList();
         var workRead = results.First(r => r.Key == work.Key);
+        if (workRead.Events is null)
+        {
+            return Skip(string.Format(Constants.ReadingCalendarFailedFormat, work.Key), calendarErrors);
+        }
         if (!workRead.Complete)
         {
             return Skip($"Calendar '{work.Key}' was not read completely");
@@ -76,7 +75,7 @@ public sealed class PaddingRunner(
         var existing = ExistingBlocks(workEvents);
         var blocksBySpan = existing.ToLookup(b => new Span(b.Start, b.End));
         var all = new List<CalendarEvent>(workEvents);
-        foreach (var extra in results.Where(r => r.Key != work.Key))
+        foreach (var extra in results.Where(r => r.Key != work.Key && r.Events is not null))
         {
             CheckNotSelfFeed(extra.Key, extra.Events!, blocksBySpan);
             all.AddRange(extra.Events!.Where(e => !IsCopyOfBlock(extra.Key, e, blocksBySpan)));
@@ -145,7 +144,8 @@ public sealed class PaddingRunner(
             }
         }
 
-        var result = new RunResult(plan.Create.Count, plan.Update.Count, plan.Delete.Count, false, null);
+        var result = new RunResult(
+            plan.Create.Count, plan.Update.Count, plan.Delete.Count, false, null, calendarErrors.Count > 0 ? calendarErrors : null);
         _logger.LogInformation(
             "Run finished: {Created} created, {Updated} updated, {Deleted} deleted, dry run {DryRun}",
             result.Created, result.Updated, result.Deleted, dryRun);
@@ -271,6 +271,8 @@ public sealed class PaddingRunner(
         return found;
     }
 
+    // Keeps the blocks of each calendar that was not read completely, failed or was skipped, and every day full and keep free
+    // block as it is.
     private ReconcilePlan KeepBlocksOfIncompleteReads(
         ReconcilePlan plan, IReadOnlyList<ExistingBlock> existing, IReadOnlyList<ReadResult> results)
     {
@@ -285,12 +287,13 @@ public sealed class PaddingRunner(
                 _incompleteReadsInARow[result.Key] = _incompleteReadsInARow.GetValueOrDefault(result.Key) + 1;
             }
         }
-        var incomplete = results.Where(r => !r.Complete).Select(r => r.Key).ToHashSet(StringComparer.Ordinal);
+        var notRead = results.Where(r => !r.Complete).Select(r => r.Key).ToList();
+        var incomplete = notRead.Concat(skippedCalendars ?? []).ToHashSet(StringComparer.Ordinal);
         if (incomplete.Count == 0)
         {
             return plan;
         }
-        foreach (var key in incomplete)
+        foreach (var key in notRead)
         {
             var inARow = _incompleteReadsInARow.GetValueOrDefault(key);
             if (inARow >= Constants.IncompleteReadErrorPolls)

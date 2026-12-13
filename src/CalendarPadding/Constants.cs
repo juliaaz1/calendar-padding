@@ -270,7 +270,7 @@ public static class Constants
     public const string LogOnceOtherFailure = "other";
     public const string CalendarIncludeFailedMessage = "Could not include calendar {Calendar} yet: {Reason}";
     public const string CalendarNotSignedInMessage =
-        "Calendar {Calendar} is skipped until it is signed in. Run: {Command}. Blocks made from it are removed while it is skipped.";
+        "Calendar {Calendar} is skipped until it is signed in. Run: {Command}. Blocks made from it are kept while it is skipped.";
     public const string SettingsNotReloadedError = "Settings not reloaded, keeping the old settings: {Error}";
     public const string SettingsNotReloadedReason = "Settings not reloaded, keeping the old settings: {Reason}";
     public const string RunFailedMessage = "Run failed: {Reason}";
