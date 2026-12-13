@@ -30,6 +30,7 @@ internal sealed class SettingsBridge(
     private readonly Func<TimeSpan, CancellationToken, Task> _pollWait = pollWait ?? ((wait, ct) => Task.Delay(wait, ct));
     private readonly Lock _gate = new();
     private bool _removing;
+    private Instant? _stillStartingAt;
     private volatile bool _dirty;
 
     // True while the page reports changes that are not saved.
@@ -229,7 +230,7 @@ internal sealed class SettingsBridge(
             PollMinutes = status?.PollMinutes,
             NeedsSignIn = status?.NeedsSignIn,
             Stale = IsStale(status),
-            BackgroundOn = !running && EnabledHereOrFalse() ? true : null,
+            BackgroundOn = !running && !Starting() && EnabledHereOrFalse() ? true : null,
             FolderError = folderError,
             DataFolder = paths.ServiceDataFolder
         };
@@ -521,9 +522,9 @@ internal sealed class SettingsBridge(
         }
         using (child)
         {
-            if (enabled && !wasRunning)
+            if (enabled && !wasRunning && await WaitForStartAsync(child, started, ct) == StartOutcome.StillStarting)
             {
-                await WaitForStartAsync(child, started, ct);
+                MarkStillStarting();
             }
         }
         return Background();
@@ -552,12 +553,34 @@ internal sealed class SettingsBridge(
         }
         using (child)
         {
-            return await WaitForStartAsync(child, started, ct) switch
+            switch (await WaitForStartAsync(child, started, ct))
             {
-                StartOutcome.Running => new BridgeReply { Ok = true, Running = true },
-                StartOutcome.Stopped => new BridgeReply { Ok = false, Error = StoppedReason(started), Running = false },
-                _ => new BridgeReply { Ok = true }
-            };
+                case StartOutcome.Running:
+                    return new BridgeReply { Ok = true, Running = true };
+                case StartOutcome.Stopped:
+                    return new BridgeReply { Ok = false, Error = StoppedReason(started), Running = false };
+                default:
+                    MarkStillStarting();
+                    return new BridgeReply { Ok = true };
+            }
+        }
+    }
+
+    private void MarkStillStarting()
+    {
+        lock (_gate)
+        {
+            _stillStartingAt = clock.GetCurrentInstant();
+        }
+    }
+
+    // True for StartingGraceSeconds after a start from this window replied that the service was still starting.
+    private bool Starting()
+    {
+        lock (_gate)
+        {
+            return _stillStartingAt is { } at
+                && clock.GetCurrentInstant() < at + Duration.FromSeconds(BridgeConstants.StartingGraceSeconds);
         }
     }
 

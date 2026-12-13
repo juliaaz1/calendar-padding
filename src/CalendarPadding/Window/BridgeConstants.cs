@@ -72,6 +72,7 @@ public static class BridgeConstants
     public const int StartWaitMilliseconds = 5000;
     public const int StartPollMilliseconds = 250;
     public const int StatusTimeSlackSeconds = 1;
+    public const int StartingGraceSeconds = 60;
     public const string StoppedAfterStart = "Calendar padding stopped right after starting. See the log file.";
     public const string StoppedAfterStartReason = "Calendar padding stopped right after starting. {0}";
 

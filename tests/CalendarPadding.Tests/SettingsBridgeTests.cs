@@ -474,6 +474,37 @@ public sealed class SettingsBridgeTests : IDisposable
     }
 
     [Fact]
+    public async Task Status_StartStillStarting_LeavesBackgroundOnOutForAMinute()
+    {
+        _service.BackgroundEnabled = true;
+        _service.StartRuns = false;
+        _service.Launched = new FakeLaunched();
+        var bridge = Bridge();
+
+        AssertOk(await Send(bridge, """{"id":15,"type":"start"}"""), 15);
+        var starting = await Send(bridge, """{"id":16,"type":"status"}""");
+        _clock.Advance(Duration.FromSeconds(BridgeConstants.StartingGraceSeconds));
+        var later = await Send(bridge, """{"id":17,"type":"status"}""");
+
+        Assert.False(starting.TryGetProperty("backgroundOn", out _));
+        Assert.True(Flag(later, "backgroundOn"));
+    }
+
+    [Fact]
+    public async Task Status_BackgroundTurnedOnStillStarting_LeavesBackgroundOnOut()
+    {
+        _service.StartRuns = false;
+        _service.Launched = new FakeLaunched();
+        var bridge = Bridge();
+
+        await Send(bridge, """{"id":15,"type":"setBackground","enabled":true}""");
+        var reply = await Send(bridge, """{"id":16,"type":"status"}""");
+
+        Assert.True(_service.BackgroundEnabled);
+        Assert.False(reply.TryGetProperty("backgroundOn", out _));
+    }
+
+    [Fact]
     public async Task Status_BackgroundCannotBeRead_LeavesBackgroundOnOut()
     {
         _service.ReadBackgroundFailure = new IOException("no registry");
