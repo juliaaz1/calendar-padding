@@ -121,7 +121,7 @@ public sealed class SettingsFileTests : IDisposable
     }
 
     [Fact]
-    public void Open_BadFile_GivesErrors_AndHasNoDocumentChanges()
+    public void Open_ValuesFailTheirChecks_GivesDocumentAndErrors_AndChangesNothing()
     {
         const string bad = "timeZone: Mars/Base\nhorizonDays: 999\n";
         File.WriteAllText(_path, bad);
@@ -130,7 +130,8 @@ public sealed class SettingsFileTests : IDisposable
         var result = SettingsFile.Open(_path);
 
         Assert.True(result.Exists);
-        Assert.Null(result.Document);
+        Assert.Equal("Mars/Base", result.Document?.TimeZone);
+        Assert.Equal(999, result.Document?.HorizonDays);
         Assert.Equal(2, result.Errors.Count);
         Assert.Contains(result.Errors, e => e.Contains("Mars/Base"));
         Assert.Contains(result.Errors, e => e.Contains("horizonDays"));
@@ -149,6 +150,31 @@ public sealed class SettingsFileTests : IDisposable
 
         Assert.Null(result.Document);
         Assert.StartsWith("Cannot parse ", Assert.Single(result.Errors));
+    }
+
+    [Fact]
+    public void Open_ValueOfTheWrongType_GivesErrorsAndNoDocument()
+    {
+        File.WriteAllText(_path, "timeZone: America/Chicago\npollMinutes: [5]\n");
+
+        var result = SettingsFile.Open(_path);
+
+        Assert.Null(result.Document);
+        Assert.StartsWith("Cannot parse ", Assert.Single(result.Errors));
+    }
+
+    [Theory]
+    [InlineData("timeZone: America/Chicago\nkeepFree:\n  -\n")]
+    [InlineData("timeZone: America/Chicago\nkeepFree:\n  - from: \"11:00\"\n    to: \"12:00\"\n    days: [Mon, ~]\n")]
+    [InlineData("timeZone: America/Chicago\npadShowAs: [Busy, ~]\n")]
+    public void Open_EmptyListItem_GivesErrorsAndNoDocument(string text)
+    {
+        File.WriteAllText(_path, text);
+
+        var result = SettingsFile.Open(_path);
+
+        Assert.Null(result.Document);
+        Assert.NotEmpty(result.Errors);
     }
 
     [Theory]
@@ -248,6 +274,24 @@ public sealed class SettingsFileTests : IDisposable
         Assert.Empty(result.Errors);
         Assert.Equal(edited, File.ReadAllText(_path));
         Assert.Equal([_path], Directory.GetFiles(_dir));
+        Assert.Equal(File.GetLastWriteTimeUtc(_path).Ticks, result.NewLastWrite);
+    }
+
+    [Fact]
+    public void Save_WithTheLastWriteOfTheChangedFile_Overwrites()
+    {
+        File.WriteAllText(_path, Valid);
+        var opened = SettingsFile.Open(_path);
+        File.WriteAllText(_path, "timeZone: Europe/Paris\n");
+        File.SetLastWriteTimeUtc(_path, new DateTime(opened.LastWrite, DateTimeKind.Utc).AddSeconds(1));
+        opened.Document!.PollMinutes = 5;
+        var refused = SettingsFile.Save(_path, opened.Document, opened.LastWrite);
+
+        var result = SettingsFile.Save(_path, opened.Document, refused.NewLastWrite);
+
+        Assert.True(result.Saved);
+        Assert.Equal(5, SettingsLoader.Load(_path).PollMinutes);
+        Assert.Equal("America/Chicago", SettingsLoader.Load(_path).Zone.Id);
     }
 
     [Fact]
@@ -312,22 +356,23 @@ public sealed class SettingsFileTests : IDisposable
     }
 
     [Fact]
-    public async Task Save_FileHeldOpenBriefly_RetriesAndSaves()
+    public void Save_FileHeldOpenBriefly_RetriesAndSaves()
     {
         File.WriteAllText(_path, Valid);
         var opened = SettingsFile.Open(_path);
         opened.Document!.PollMinutes = 5;
         var held = new FileStream(_path, FileMode.Open, FileAccess.Read, FileShare.Read);
-        var release = Task.Run(async () =>
-        {
-            await Task.Delay(100);
-            await held.DisposeAsync();
-        });
+        var waits = 0;
 
-        var result = SettingsFile.Save(_path, opened.Document, opened.LastWrite);
-        await release;
+        var result = SettingsFile.Save(_path, opened.Document, opened.LastWrite, (stream, bytes) => stream.Write(bytes), _ =>
+        {
+            waits++;
+            held.Dispose();
+        });
+        held.Dispose();
 
         Assert.True(result.Saved, string.Join("; ", result.Errors));
+        Assert.Equal(OperatingSystem.IsWindows() ? 1 : 0, waits);
         Assert.Equal(SettingsWriter.ToYaml(opened.Document), File.ReadAllText(_path));
         Assert.Equal([_path, BakPath], Directory.GetFiles(_dir).Order());
     }
@@ -415,6 +460,78 @@ public sealed class SettingsFileTests : IDisposable
         Assert.True(result.Saved);
         Assert.False(File.Exists(BakPath));
         Assert.Empty(SettingsFile.Open(_path).Errors);
+    }
+
+    [Theory]
+    [InlineData("timeZone: Mars/Base\nrules:\n  - titleContains: Gym\n")]
+    [InlineData("timeZone: America/Chicago\nhorizonDays: [1]\nrules:\n  - titleContains: Gym\n")]
+    [InlineData("timeZone: !!int America/Chicago\nrules:\n  - titleContains: Gym\n")]
+    public void StartFromDefaults_KeepsTheConnection_AndDropsTheRest(string start)
+    {
+        File.WriteAllText(_path, start
+            + "connection:\n  microsoftClientId: ms-app\n  microsoftTenant: consumers\n  googleClientId: google-app\n");
+
+        var result = SettingsFile.StartFromDefaults(_path);
+
+        Assert.True(result.Saved);
+        var document = SettingsFile.Open(_path).Document!;
+        Assert.Equal("ms-app", document.Connection?.MicrosoftClientId);
+        Assert.Equal("consumers", document.Connection?.MicrosoftTenant);
+        Assert.Equal("google-app", document.Connection?.GoogleClientId);
+        Assert.Null(document.Rules);
+        Assert.Equal(DateTimeZoneProviders.Tzdb.GetSystemDefault().Id, document.TimeZone);
+    }
+
+    [Theory]
+    [InlineData("timeZone: [America/Chicago\nconnection:\n  microsoftClientId: ms-app\n")]
+    [InlineData("timeZone: America/Chicago\nconnection: ms-app\n")]
+    [InlineData("- a list\n")]
+    public void StartFromDefaults_ConnectionCannotBeRead_WritesNone(string start)
+    {
+        File.WriteAllText(_path, start);
+
+        var result = SettingsFile.StartFromDefaults(_path);
+
+        Assert.True(result.Saved);
+        Assert.Null(SettingsFile.Open(_path).Document!.Connection);
+    }
+
+    [SymbolicLinkFact]
+    public void Save_ThroughASymbolicLink_WritesTheTargetAndKeepsTheLink()
+    {
+        var real = Path.Combine(_dir, "real", "settings.yaml");
+        Directory.CreateDirectory(Path.GetDirectoryName(real)!);
+        File.WriteAllText(real, Valid);
+        File.CreateSymbolicLink(_path, real);
+        var opened = SettingsFile.Open(_path);
+        opened.Document!.PollMinutes = 5;
+
+        var result = SettingsFile.Save(_path, opened.Document, opened.LastWrite);
+
+        Assert.True(result.Saved, string.Join("; ", result.Errors));
+        Assert.Equal(real, new FileInfo(_path).LinkTarget);
+        Assert.Equal(5, SettingsLoader.Load(real).PollMinutes);
+        Assert.Equal(Valid, File.ReadAllText(BakPath));
+        Assert.Equal(File.GetLastWriteTimeUtc(real).Ticks, result.NewLastWrite);
+        Assert.Equal(result.NewLastWrite, SettingsFile.Open(_path).LastWrite);
+    }
+
+    // Skips where this user can't make symbolic links, such as Windows without Developer Mode.
+    private sealed class SymbolicLinkFactAttribute : FactAttribute
+    {
+        public SymbolicLinkFactAttribute()
+        {
+            var probe = Path.Combine(Path.GetTempPath(), "pad-link-" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                File.CreateSymbolicLink(probe, Path.GetTempPath());
+                File.Delete(probe);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                Skip = "This user can't make symbolic links.";
+            }
+        }
     }
 
     private sealed class WindowsFactAttribute : FactAttribute

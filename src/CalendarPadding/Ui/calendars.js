@@ -12,6 +12,7 @@
         return h('div', null, [
             h('h1', { text: 'Calendars' }),
             h('p', { class: 'lead spaced', text: 'Padding goes on your work calendar. Events from your other calendars get padded too, and show there as Busy.' }),
+            s.signInsError ? h('p', { class: 'notice', text: 'Saved sign-ins can’t be read, so you can’t sign in here yet. ' + s.signInsError }) : null,
             D.errorSlot('extraCalendars'),
             h('div', { class: 'list' }, [workRow(ctx)].concat(calendars.map(function (_, i) { return calendarRow(ctx, i); }))),
             D.button({
@@ -70,8 +71,8 @@
 
     function workRow(ctx) {
         const s = ctx.state;
-        const entry = signInEntry(s, 'work');
-        const status = statusOf(s, 'work', entry);
+        const entry = signInEntry(s, L.WORK_KEY);
+        const status = statusOf(s, L.WORK_KEY, entry);
         return h('div', { class: 'list-item' }, [
             h('div', { class: 'row' }, [
                 h('div', { class: 'row-text wide' }, [
@@ -79,7 +80,7 @@
                     h('div', { class: 'row-sub', text: 'Outlook or Microsoft 365. Padding is written here.' })
                 ]),
                 h('span', { class: statusClass(status), text: status.text }),
-                h('div', { class: 'row-actions' }, signButton(ctx, 'work', 'your work calendar', entry))
+                h('div', { class: 'row-actions' }, signButton(ctx, L.WORK_KEY, 'your work calendar', entry))
             ])
         ]);
     }
@@ -208,9 +209,10 @@
         const s = ctx.state;
         const value = function (prop) { return (s.doc.connection || {})[prop]; };
         const note = function (field) { return L.environmentNote((s.connectionEnvironment || []).find(function (e) { return e.field === field; })); };
+        // App IDs and the tenant are kept without spaces around them.
         const set = function (prop) {
             return function (e) {
-                const text = e.target.value;
+                const text = e.target.value.trim();
                 ctx.edit(function (d) {
                     d.connection = d.connection || {};
                     d.connection[prop] = text;

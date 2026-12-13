@@ -8,22 +8,18 @@ namespace CalendarPadding.Window;
 
 public static class SettingsWindow
 {
-    public static int Run(Func<string, Task<string>> onMessage, bool selfTest) =>
-        Run((text, _) => onMessage(text), selfTest);
-
-    // The token passed to onMessage is cancelled when the window closes.
-    public static int Run(Func<string, CancellationToken, Task<string>> onMessage, bool selfTest) =>
-        Run(onMessage, () => false, selfTest);
-
-    // While hasUnsavedChanges is true, closing the window asks the page first. A second close while the page is asking closes it.
-    public static int Run(Func<string, CancellationToken, Task<string>> onMessage, Func<bool> hasUnsavedChanges, bool selfTest)
+    // The token passed to onMessage is cancelled when the window closes. The page is served with nonce, and messages without
+    // it are ignored. While hasUnsavedChanges is true, closing the window asks the page first. A second close while the page
+    // is asking closes it.
+    public static int Run(
+        Func<string, CancellationToken, Task<string>> onMessage, Func<bool> hasUnsavedChanges, string nonce, bool selfTest)
     {
         if (!OperatingSystem.IsWindows())
         {
-            return RunWindow(onMessage, hasUnsavedChanges, selfTest);
+            return RunWindow(onMessage, hasUnsavedChanges, nonce, selfTest);
         }
         var exitCode = Constants.ExitFailed;
-        var thread = new Thread(() => Volatile.Write(ref exitCode, RunWindow(onMessage, hasUnsavedChanges, selfTest)))
+        var thread = new Thread(() => Volatile.Write(ref exitCode, RunWindow(onMessage, hasUnsavedChanges, nonce, selfTest)))
         {
             Name = WindowConstants.ThreadName,
         };
@@ -39,7 +35,8 @@ public static class SettingsWindow
             ? WindowConstants.NoScreen
             : null;
 
-    private static int RunWindow(Func<string, CancellationToken, Task<string>> onMessage, Func<bool> hasUnsavedChanges, bool selfTest)
+    private static int RunWindow(
+        Func<string, CancellationToken, Task<string>> onMessage, Func<bool> hasUnsavedChanges, string nonce, bool selfTest)
     {
         var exitCode = Constants.ExitFailed;
         var closing = new CancellationTokenSource();
@@ -73,16 +70,21 @@ public static class SettingsWindow
             });
 
             window.RegisterCustomSchemeHandler(scheme, (object _, string _, string url, out string contentType) =>
-                OpenResource(assembly, url, out contentType));
+                OpenResource(assembly, url, nonce, out contentType));
 
             window.RegisterWebMessageReceivedHandler((sender, text) =>
             {
                 var target = (PhotinoWindow)sender!;
                 _ = Task.Run(async () =>
                 {
+                    var message = ReadMessage(text);
+                    if (!BridgeNonce.Matches(nonce, message.Nonce))
+                    {
+                        return;
+                    }
                     try
                     {
-                        var type = ReadType(text);
+                        var type = message.Type;
                         if (type == WindowConstants.MessageTypeDirty)
                         {
                             Volatile.Write(ref asking, 0);
@@ -209,7 +211,8 @@ public static class SettingsWindow
         return ex.Message;
     }
 
-    private static Stream? OpenResource(Assembly assembly, string url, out string contentType)
+    // The page file at url. The page itself is given the nonce in place of its placeholder.
+    internal static Stream? OpenResource(Assembly assembly, string url, string nonce, out string contentType)
     {
         var path = new Uri(url).AbsolutePath.TrimStart(WindowConstants.PathSeparator);
         if (path.Length == 0)
@@ -217,8 +220,17 @@ public static class SettingsWindow
             path = WindowConstants.RootPath;
         }
         contentType = ContentTypeFor(path);
-        return assembly.GetManifestResourceStream(
+        var stream = assembly.GetManifestResourceStream(
             WindowConstants.ResourcePrefix + path.Replace(WindowConstants.PathSeparator, WindowConstants.ResourceSeparator));
+        if (stream is null || path != WindowConstants.RootPath)
+        {
+            return stream;
+        }
+        using (stream)
+        {
+            var html = new StreamReader(stream).ReadToEnd().Replace(WindowConstants.NoncePlaceholder, nonce, StringComparison.Ordinal);
+            return new MemoryStream(Encoding.UTF8.GetBytes(html));
+        }
     }
 
     private static string ContentTypeFor(string path) => Path.GetExtension(path).ToLowerInvariant() switch
@@ -232,21 +244,25 @@ public static class SettingsWindow
         _ => WindowConstants.ContentTypeOther,
     };
 
-    // The request's type, or null when the text isn't a JSON object with a text type.
-    private static string? ReadType(string text)
+    // Type and Nonce are null when the message has no such text property.
+    private sealed record PageMessage(string? Type, string? Nonce);
+
+    private static PageMessage ReadMessage(string text)
     {
         try
         {
             using var document = JsonDocument.Parse(text);
-            return document.RootElement.ValueKind == JsonValueKind.Object
-                && document.RootElement.TryGetProperty(WindowConstants.MessageTypeProperty, out var type)
-                && type.ValueKind == JsonValueKind.String
-                    ? type.GetString()
-                    : null;
+            var root = document.RootElement;
+            return root.ValueKind == JsonValueKind.Object
+                ? new PageMessage(TextProperty(root, WindowConstants.MessageTypeProperty), TextProperty(root, WindowConstants.NonceProperty))
+                : new PageMessage(null, null);
         }
         catch (JsonException)
         {
-            return null;
+            return new PageMessage(null, null);
         }
     }
+
+    private static string? TextProperty(JsonElement element, string name) =>
+        element.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
 }

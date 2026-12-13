@@ -8,6 +8,8 @@ internal sealed class BridgeRequest
 {
     public long? Id { get; set; }
     public string? Type { get; set; }
+    // The nonce the page was served with.
+    public string? Nonce { get; set; }
     public string? Key { get; set; }
     public SettingsDocument? Document { get; set; }
     // UTC ticks as text, as the open, save and startFromDefaults replies gave them.
@@ -39,6 +41,8 @@ internal sealed class BridgeReply
     // The connection values set by environment variables on this computer.
     public List<EnvironmentValue>? ConnectionEnvironment { get; set; }
     public bool? Saved { get; set; }
+    // True when Start from the defaults stopped a running service.
+    public bool? Stopped { get; set; }
     public bool? ChangedOnDisk { get; set; }
 
     public string? State { get; set; }
@@ -57,6 +61,9 @@ internal sealed class BridgeReply
     public int? PollMinutes { get; set; }
     public string[]? NeedsSignIn { get; set; }
     public bool? Stale { get; set; }
+    // True when Run in the background is on for this copy and the service isn't running, except for a minute after a start from
+    // this window replied that it was still starting.
+    public bool? BackgroundOn { get; set; }
     public string? FolderError { get; set; }
     public string? DataFolder { get; set; }
 

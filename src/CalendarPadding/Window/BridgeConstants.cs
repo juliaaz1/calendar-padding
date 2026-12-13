@@ -46,7 +46,10 @@ public static class BridgeConstants
 
     public const string UnknownRequest = "Unknown request.";
     public const string BadRequest = "The request could not be read.";
+    public const string NotFromThePage = "The request did not come from the settings page.";
+    public const int NonceBytes = 32;
     public const string SignInCancelled = "Sign-in cancelled";
+    public const string SignInTimedOut = "Sign-in timed out after {0} minutes. Try again.";
     public const string SignInBusy = "Another sign-in is still open.";
     public const string SignInFailed = "Sign-in failed: {0}";
     public const string CalendarNotSaved = "Calendar '{0}' isn't in the saved settings. Save, then sign in.";
@@ -59,6 +62,7 @@ public static class BridgeConstants
     public const string StopBeforeRemoving =
         "Calendar padding is running in the background and would add the blocks back. Stop it first.";
     public const string StopFailed = "Calendar padding could not be stopped.";
+    public const string DefaultsNotWritten = "Calendar padding could not be stopped, so your settings file was left as it is.";
     public const string RemovingBlocks = "Removing blocks. Try again when it finishes.";
     public const string BackgroundOnFailed = "Could not turn on running in the background: {0}";
     public const string BackgroundOffFailed = "Could not turn off running in the background: {0}";
@@ -68,6 +72,7 @@ public static class BridgeConstants
     public const int StartWaitMilliseconds = 5000;
     public const int StartPollMilliseconds = 250;
     public const int StatusTimeSlackSeconds = 1;
+    public const int StartingGraceSeconds = 60;
     public const string StoppedAfterStart = "Calendar padding stopped right after starting. See the log file.";
     public const string StoppedAfterStartReason = "Calendar padding stopped right after starting. {0}";
 

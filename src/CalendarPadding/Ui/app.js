@@ -17,6 +17,7 @@
     const SAVED_NEEDS_FIX_TEXT = 'Saved. Calendar padding can’t use these settings until the ones marked in red are fixed.';
     const FIRST_RUN_TEXT = 'Add the Microsoft app ID under Calendars, Connection, then save.';
     const WHOLE_NUMBER = 'Enter a whole number.';
+    const BACKUP_EXTENSION = '.bak';
 
     const state = {
         section: 'rules',
@@ -50,6 +51,7 @@
         backgroundError: null,
         backgroundBusy: false,
         calendars: null,
+        signInsError: null,
         signingIn: null,
         rowNotes: {}
     };
@@ -206,7 +208,13 @@
     function renderAccount() {
         const status = doc.getElementById('account-status');
         const action = doc.getElementById('account-action');
-        const work = (state.calendars || []).find(function (c) { return c.key === 'work'; });
+        if (state.signInsError) {
+            status.className = 'account-status bad';
+            status.textContent = 'Saved sign-ins can’t be read. See Calendars.';
+            action.textContent = '';
+            return;
+        }
+        const work = (state.calendars || []).find(function (c) { return c.key === L.WORK_KEY; });
         const view = L.signInView(work);
         status.className = 'account-status' + (view && view.ok ? ' ok' : view && view.button === 'signInAgain' ? ' bad' : '');
         status.textContent = !view ? '' : view.ok ? 'Signed in to Outlook' : view.text;
@@ -214,18 +222,18 @@
         if (!view || view.ok) {
             return;
         }
-        const text = state.signingIn === 'work' ? 'Cancel sign-in' : view.button === 'signInAgain' ? 'Sign in again' : 'Sign in';
+        const text = state.signingIn === L.WORK_KEY ? 'Cancel sign-in' : view.button === 'signInAgain' ? 'Sign in again' : 'Sign in';
         D.append(action, D.button({
             text: text,
-            kind: state.signingIn === 'work' ? 'account-button' : 'primary account-button',
+            kind: state.signingIn === L.WORK_KEY ? 'account-button' : 'primary account-button',
             key: 'account-sign',
             ariaLabel: text === 'Cancel sign-in' ? 'Cancel sign-in to your work calendar' : text + ' to your work calendar',
-            disabled: state.signingIn != null && state.signingIn !== 'work',
+            disabled: state.signingIn != null && state.signingIn !== L.WORK_KEY,
             onclick: function () {
-                if (state.signingIn === 'work') {
+                if (state.signingIn === L.WORK_KEY) {
                     ctx.actions.cancelSignIn();
                 } else {
-                    ctx.actions.signIn('work');
+                    ctx.actions.signIn(L.WORK_KEY);
                 }
             }
         }));
@@ -282,12 +290,21 @@
         ]);
     }
 
+    function settingsPath() {
+        return (state.paths && state.paths.settingsFile) || 'settings.yaml';
+    }
+
+    // Where the settings file is copied before it is replaced.
+    function backupPath() {
+        return settingsPath() + BACKUP_EXTENSION;
+    }
+
     function banner() {
         if (state.exists) {
             return null;
         }
         return h('p', { class: 'notice' }, 'There’s no settings file yet, so these are the starting values. Save changes to create '
-            + ((state.paths && state.paths.settingsFile) || 'settings.yaml') + '.');
+            + settingsPath() + '.');
     }
 
     // Shown until a Microsoft app ID is saved or set on this computer.
@@ -310,14 +327,13 @@
         }
     }
 
-    // Shown when the settings file doesn't load.
+    // Shown when the settings file can't be read. The loader's messages name the setting and line.
     function loadFailure() {
-        const path = (state.paths && state.paths.settingsFile) || 'settings.yaml';
         return h('div', null, [
             h('h1', { class: 'spaced', text: 'Your settings file has problems' }),
-            h('p', { class: 'lead', text: 'Calendar padding couldn’t read ' + path + ':' }),
-            h('ul', { class: 'problem-list' }, state.loadErrors.map(function (e) { return h('li', { text: L.friendlyError(e.message) }); })),
-            h('p', { class: 'lead', text: 'Fix the file in a text editor and choose Try again, or start from the defaults. Starting from the defaults keeps your current file as settings.yaml.bak next to it.' }),
+            h('p', { class: 'lead', text: 'Calendar padding couldn’t read ' + settingsPath() + ':' }),
+            h('ul', { class: 'problem-list' }, state.loadErrors.map(function (e) { return h('li', { text: e.message }); })),
+            h('p', { class: 'lead', text: 'Fix the file in a text editor and choose Try again, or start from the defaults. Starting from the defaults keeps your current file as ' + backupPath() + '.' }),
             h('div', { class: 'button-line' }, [
                 D.button({ text: 'Start from the defaults', kind: 'primary', key: 'start-defaults', onclick: startFromDefaults }),
                 D.button({ text: 'Try again', key: 'try-again', onclick: reload })
@@ -368,19 +384,25 @@
         }
     }
 
+    // The latest notice, or that some settings need a fix, followed by whether there are changes that aren't saved.
+    function saveBarText() {
+        const parts = [];
+        if (state.notice) {
+            parts.push(state.notice);
+        } else if (allErrors().length > 0) {
+            parts.push(FIX_TEXT);
+        }
+        const unsaved = state.saving ? null : !state.exists ? NEW_FILE_TEXT : hasEdits() ? UNSAVED_TEXT : null;
+        if (unsaved && parts.indexOf(unsaved) < 0) {
+            parts.push(unsaved);
+        }
+        return parts.length > 0 ? parts.join(' ') : SAVED_TEXT;
+    }
+
     function updateSaveBar() {
         const text = doc.getElementById('save-text');
         const button = doc.getElementById('save');
-        let message;
-        if (state.notice) {
-            message = state.notice;
-        } else if (allErrors().length > 0) {
-            message = FIX_TEXT;
-        } else if (!state.exists) {
-            message = NEW_FILE_TEXT;
-        } else {
-            message = isDirty() ? UNSAVED_TEXT : SAVED_TEXT;
-        }
+        const message = saveBarText();
         if (text.textContent !== message) {
             text.textContent = message;
         }
@@ -391,7 +413,10 @@
     function renderStatus() {
         const line = L.statusLine(state.status, Date.now());
         doc.getElementById('service-dot').className = 'dot ' + line.tone;
-        doc.getElementById('service-text').textContent = line.text;
+        const text = doc.getElementById('service-text');
+        if (text.textContent !== line.text) {
+            text.textContent = line.text;
+        }
     }
 
     // Checking and saving.
@@ -453,19 +478,7 @@
             return false;
         }
         if (reply.changedOnDisk) {
-            updateSaveBar();
-            const reloadNow = await D.ask({
-                title: 'The settings file changed',
-                text: 'Something else changed the settings file after this window opened it. Reload to see those changes. Changes you made here that aren’t saved will be lost.',
-                confirm: 'Reload',
-                cancel: 'Keep editing'
-            });
-            if (reloadNow) {
-                await reload();
-            } else {
-                setNotice('Not saved. The settings file changed on disk. Reload it before saving.');
-            }
-            return false;
+            return changedOnDisk(reply.lastWrite);
         }
         if (reply.saved) {
             state.lastWrite = reply.lastWrite;
@@ -483,10 +496,43 @@
             refreshStatus();
             return true;
         }
-        state.errors = reply.errors || [];
+        const errors = reply.errors || [];
+        if (errors.length === 1 && errors[0].path === '') {
+            setNotice(errors[0].message);
+            return false;
+        }
+        state.errors = errors;
         render();
         setNotice(FIX_TEXT);
         showFirstError();
+        return false;
+    }
+
+    // Asks what to do when the file changed on disk since it was opened. lastWrite is the file's last write now. Resolves
+    // with true when the settings were saved over it.
+    async function changedOnDisk(lastWrite) {
+        updateSaveBar();
+        const choice = await D.choose({
+            title: 'The settings file changed',
+            text: 'Something else changed the settings file after this window opened it. Reload to see those changes and lose the changes made here, '
+                + 'or overwrite the file with the settings in this window.',
+            buttons: [
+                { text: 'Keep editing', value: 'keep' },
+                { text: 'Overwrite', value: 'overwrite' },
+                { text: 'Reload', value: 'reload', kind: 'primary' }
+            ],
+            focus: 'reload',
+            cancelValue: 'keep'
+        });
+        if (choice === 'overwrite') {
+            state.lastWrite = lastWrite;
+            return save();
+        }
+        if (choice === 'reload') {
+            await reload();
+        } else {
+            setNotice('Not saved. The settings file changed on disk. Save again to reload it or overwrite it.');
+        }
         return false;
     }
 
@@ -534,7 +580,7 @@
         state.lastWrite = reply.lastWrite || '0';
         state.exists = reply.exists !== false;
         state.hasOwnComments = !!reply.hasOwnComments;
-        state.errors = [];
+        state.errors = reply.document ? reply.errors || [] : [];
         state.localErrors = {};
         state.openRule = null;
         state.openKeepFree = null;
@@ -568,13 +614,16 @@
     async function startFromDefaults() {
         const go = await D.ask({
             title: 'Start from the defaults?',
-            text: 'Your current settings file is kept as settings.yaml.bak, replacing any older copy with that name.',
+            text: 'Your padding rules, busy days and calendars go back to the defaults. The app IDs under Connection are kept when they can still be read. '
+                + 'If calendar padding is running, it is stopped first. '
+                + 'Your current settings file is kept as ' + backupPath() + ', replacing any older copy with that name.',
             confirm: 'Start from the defaults'
         });
         if (!go) {
             return;
         }
         const reply = await B.request('startFromDefaults');
+        refreshStatus();
         if (!reply.ok) {
             state.loadErrors = [{ path: '', message: reply.error }];
             render();
@@ -588,8 +637,10 @@
         applyOpen(reply);
         state.section = 'rules';
         render('nav-rules');
-        setNotice('Started from the defaults. Your old file is kept as settings.yaml.bak.');
+        setNotice('Started from the defaults. Your old file is kept as ' + backupPath() + '.'
+            + (reply.stopped ? ' Calendar padding was stopped. Press Start when your settings are ready.' : ''));
         refreshSignedIn();
+        refreshBackground();
     }
 
     // Reads the sign-ins again when the last check time or signedInSinceCheck changed.
@@ -616,10 +667,8 @@
 
     async function refreshSignedIn() {
         const reply = await B.request('signedIn');
-        state.calendars = reply.ok ? reply.calendars : [];
-        if (!reply.ok) {
-            setNotice(reply.error);
-        }
+        state.calendars = reply.ok ? reply.calendars : null;
+        state.signInsError = reply.ok ? null : reply.error;
         renderAccount();
         if (state.section === 'calendars' && state.doc) {
             backgroundRender();
@@ -695,7 +744,33 @@
         scheduleValidate();
     };
 
+    // Asks to save first when there are changes that aren't saved. action names the button, such as Start. Resolves with
+    // false when the question is cancelled or the save doesn't go through.
+    async function saveBefore(action) {
+        if (!isDirty()) {
+            return true;
+        }
+        const choice = await D.choose({
+            title: 'Save your changes first?',
+            text: 'Calendar padding uses the saved settings. Changes that aren’t saved aren’t used.',
+            buttons: [
+                { text: 'Cancel', value: 'cancel' },
+                { text: action + ' without saving', value: 'skip' },
+                { text: 'Save and ' + action.toLowerCase(), value: 'save', kind: 'primary' }
+            ],
+            focus: 'save',
+            cancelValue: 'cancel'
+        });
+        if (choice === 'skip') {
+            return true;
+        }
+        return choice === 'save' && await save() && !hasEdits();
+    }
+
     ctx.actions.setBackground = async function (enabled) {
+        if (enabled && !await saveBefore('Turn on')) {
+            return;
+        }
         state.backgroundBusy = true;
         render();
         const reply = await B.request('setBackground', { enabled: enabled });
@@ -729,8 +804,11 @@
         refreshStatus();
     }
 
-    ctx.actions.start = function () {
-        return runAction('start', function (reply) {
+    ctx.actions.start = async function () {
+        if (!await saveBefore('Start')) {
+            return;
+        }
+        await runAction('start', function (reply) {
             return reply.running ? 'Calendar padding started.' : 'Calendar padding is starting.';
         }, 'Starting calendar padding…');
     };
@@ -811,7 +889,17 @@
 
     // Starting up.
 
+    // Stops links and files dropped on the window from opening in it. Text can still be dropped into a text box.
+    function refuseDrop(e) {
+        const files = !!e.dataTransfer && Array.prototype.indexOf.call(e.dataTransfer.types || [], 'Files') >= 0;
+        if (files || !D.isTextInput(e.target)) {
+            e.preventDefault();
+        }
+    }
+
     async function start() {
+        doc.addEventListener('dragover', refuseDrop);
+        doc.addEventListener('drop', refuseDrop);
         doc.getElementById('save').addEventListener('click', function () { save(); });
         B.on('closeRequested', askBeforeClosing);
         doc.addEventListener('focusout', function () {

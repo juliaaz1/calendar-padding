@@ -11,6 +11,7 @@ public sealed class SettingsBridgeTests : IDisposable
 {
     private const string ValidYaml = "timeZone: Europe/London\nrules:\n  - meetings: true\n    before: 10\n    after: 10\n";
     private const string Secret = "g-secret-value-123";
+    private const string Nonce = "0123456789abcdef0123456789abcdef";
 
     private readonly string _dir = Path.Combine(Path.GetTempPath(), "pad-" + Guid.NewGuid().ToString("N"));
     private readonly FakeClock _clock = new(Instant.FromUtc(2026, 12, 10, 15, 30));
@@ -20,7 +21,21 @@ public sealed class SettingsBridgeTests : IDisposable
     private readonly FakeTokenStores _stores = new();
     private readonly Dictionary<string, string> _env = new() { [Constants.MsClientIdEnv] = "sample-ms-id" };
 
+    private readonly ManualTimers _signInTimers = new();
+
+    // The waits between start polls so far. _onStartPoll runs at each, with the count.
+    private int _startPolls;
+    private Action<int>? _onStartPoll;
+
     public SettingsBridgeTests() => Directory.CreateDirectory(_dir);
+
+    // Counts the waits between start polls and returns at once.
+    private Task StartPoll(TimeSpan wait, CancellationToken ct)
+    {
+        _startPolls++;
+        _onStartPoll?.Invoke(_startPolls);
+        return Task.CompletedTask;
+    }
 
     public void Dispose()
     {
@@ -35,22 +50,47 @@ public sealed class SettingsBridgeTests : IDisposable
     private BridgePaths Paths(string? backgroundUnavailable = null) =>
         new(SettingsPath, Path.Combine(_dir, "data"), Path.Combine(_dir, "data"), Path.Combine(_dir, "calendar-padding.exe"), backgroundUnavailable);
 
-    private SettingsBridge Bridge(string? backgroundUnavailable = null, TimeSpan? signInTimeout = null, TimeSpan? startWait = null) =>
+    private SettingsBridge Bridge(string? backgroundUnavailable = null, TimeSpan? startWait = null) =>
         new(
             Paths(backgroundUnavailable),
             _clock,
-            new SignInCoordinator(_signIns, signInTimeout ?? TimeSpan.FromMinutes(5)),
+            new SignInCoordinator(_signIns, TimeSpan.FromMinutes(5), _signInTimers),
             _service,
             _blocks,
             new GoogleClientSecretStore(TestTokenStores.Create(_ => null, protectionAvailable: true, _stores)),
             _env.GetValueOrDefault,
-            startWait ?? TimeSpan.FromMilliseconds(300));
+            Nonce,
+            startWait ?? TimeSpan.FromMilliseconds(300),
+            StartPoll);
 
-    private static async Task<JsonElement> Send(SettingsBridge bridge, string json, CancellationToken ct = default)
+    // Sends json with the page's nonce added when it is a JSON object.
+    private static Task<JsonElement> Send(SettingsBridge bridge, string json, CancellationToken ct = default) =>
+        SendRaw(bridge, WithNonce(json), ct);
+
+    private static async Task<JsonElement> SendRaw(SettingsBridge bridge, string json, CancellationToken ct = default)
     {
         var reply = await bridge.HandleAsync(json, ct);
         using var document = JsonDocument.Parse(reply);
         return document.RootElement.Clone();
+    }
+
+    private static string WithNonce(string json)
+    {
+        System.Text.Json.Nodes.JsonNode? node;
+        try
+        {
+            node = System.Text.Json.Nodes.JsonNode.Parse(json);
+        }
+        catch (JsonException)
+        {
+            return json;
+        }
+        if (node is not System.Text.Json.Nodes.JsonObject message)
+        {
+            return json;
+        }
+        message["nonce"] = Nonce;
+        return message.ToJsonString();
     }
 
     private static string Text(JsonElement reply, string name) => reply.GetProperty(name).GetString()!;
@@ -78,6 +118,68 @@ public sealed class SettingsBridgeTests : IDisposable
 
         AssertOk(reply, 1);
         Assert.Equal("hello", Text(reply, "type"));
+    }
+
+    [Fact]
+    public async Task RequestWithoutTheNonce_IsRefused()
+    {
+        var bridge = Bridge();
+
+        AssertError(await SendRaw(bridge, """{"id":1,"type":"open"}"""), 1, BridgeConstants.NotFromThePage);
+        AssertError(await SendRaw(bridge, """{"id":2,"type":"open","nonce":"0123456789abcdef0123456789abcdee"}"""), 2,
+            BridgeConstants.NotFromThePage);
+        AssertError(await SendRaw(bridge, """{"id":3,"type":"open","nonce":""}"""), 3, BridgeConstants.NotFromThePage);
+        AssertError(await SendRaw(bridge, """{"id":4,"type":"dirty","dirty":true}"""), 4, BridgeConstants.NotFromThePage);
+        Assert.False(bridge.HasUnsavedChanges);
+    }
+
+    [Fact]
+    public async Task RequestWithoutTheNonce_SavesNothing()
+    {
+        File.WriteAllText(SettingsPath, ValidYaml);
+        var lastWrite = File.GetLastWriteTimeUtc(SettingsPath).Ticks;
+
+        var reply = await SendRaw(Bridge(),
+            $$$"""{"id":5,"type":"save","expectedLastWrite":"{{{lastWrite}}}","document":{"timeZone":"Europe/Paris"}}""");
+
+        AssertError(reply, 5, BridgeConstants.NotFromThePage);
+        Assert.Equal(ValidYaml, File.ReadAllText(SettingsPath));
+    }
+
+    [Fact]
+    public void Nonce_IsLongRandomHex()
+    {
+        var first = BridgeNonce.Create();
+        var second = BridgeNonce.Create();
+
+        Assert.Matches("^[0-9a-f]{64}$", first);
+        Assert.NotEqual(first, second);
+        Assert.True(BridgeNonce.Matches(first, first));
+        Assert.False(BridgeNonce.Matches(first, second));
+        Assert.False(BridgeNonce.Matches(first, null));
+        Assert.False(BridgeNonce.Matches(first, first[..^1]));
+    }
+
+    [Fact]
+    public void Page_CarriesTheNonce()
+    {
+        using var stream = SettingsWindow.OpenResource(
+            typeof(SettingsWindow).Assembly, "app://ui/index.html", Nonce, out var contentType);
+
+        var html = new StreamReader(stream!).ReadToEnd();
+        Assert.Equal("text/html", contentType);
+        Assert.Contains($"""<meta name="bridge-nonce" content="{Nonce}">""", html);
+        Assert.DoesNotContain(WindowConstants.NoncePlaceholder, html);
+    }
+
+    [Fact]
+    public void OtherFiles_AreServedUnchanged()
+    {
+        using var stream = SettingsWindow.OpenResource(typeof(SettingsWindow).Assembly, "app://ui/bridge.js", Nonce, out var contentType);
+
+        var script = new StreamReader(stream!).ReadToEnd();
+        Assert.Equal("text/javascript", contentType);
+        Assert.DoesNotContain(Nonce, script);
     }
 
     [Fact]
@@ -150,17 +252,30 @@ public sealed class SettingsBridgeTests : IDisposable
     }
 
     [Fact]
-    public async Task Open_FileThatDoesNotLoad_ReturnsFieldErrors()
+    public async Task Open_ValueFailsItsCheck_ReturnsTheDocumentWithFieldErrors()
     {
         File.WriteAllText(SettingsPath, "timeZone: Europe/London\nhorizonDays: 999\n");
 
         var reply = await Send(Bridge(), """{"id":4,"type":"open"}""");
 
         AssertOk(reply, 4);
-        Assert.False(reply.TryGetProperty("document", out _));
+        Assert.Equal(999, reply.GetProperty("document").GetProperty("horizonDays").GetInt32());
         var error = Assert.Single(reply.GetProperty("errors").EnumerateArray());
         Assert.Equal("horizonDays", Text(error, "path"));
         Assert.Contains("999", Text(error, "message"));
+    }
+
+    [Fact]
+    public async Task Open_FileThatDoesNotParse_ReturnsTheLoaderMessageWithoutADocument()
+    {
+        File.WriteAllText(SettingsPath, "timeZone: Europe/London\nhorizonDays: [1]\n");
+
+        var reply = await Send(Bridge(), """{"id":4,"type":"open"}""");
+
+        AssertOk(reply, 4);
+        Assert.False(reply.TryGetProperty("document", out _));
+        var error = Assert.Single(reply.GetProperty("errors").EnumerateArray());
+        Assert.StartsWith("Cannot parse " + SettingsPath + " at line 2", Text(error, "message"));
     }
 
     [Fact]
@@ -228,6 +343,24 @@ public sealed class SettingsBridgeTests : IDisposable
     }
 
     [Fact]
+    public async Task Save_ChangedOnDisk_GivesTheLastWriteToOverwriteWith()
+    {
+        File.WriteAllText(SettingsPath, ValidYaml);
+        var bridge = Bridge();
+        const string document = """{"timeZone":"Europe/London","pollMinutes":5}""";
+        var onDisk = File.GetLastWriteTimeUtc(SettingsPath).Ticks.ToString(System.Globalization.CultureInfo.InvariantCulture);
+
+        var refused = await Send(bridge, $$"""{"id":11,"type":"save","expectedLastWrite":"12345","document":{{document}}}""");
+        var overwritten = await Send(bridge,
+            $$"""{"id":12,"type":"save","expectedLastWrite":"{{Text(refused, "lastWrite")}}","document":{{document}}}""");
+
+        Assert.Equal(onDisk, Text(refused, "lastWrite"));
+        AssertOk(overwritten, 12);
+        Assert.True(Flag(overwritten, "saved"));
+        Assert.Equal(5, CalendarPadding.Settings.SettingsLoader.Load(SettingsPath).PollMinutes);
+    }
+
+    [Fact]
     public async Task Save_InvalidDocument_ReturnsFieldErrors()
     {
         var reply = await Send(Bridge(), """
@@ -262,6 +395,37 @@ public sealed class SettingsBridgeTests : IDisposable
         Assert.Equal(
             File.GetLastWriteTimeUtc(SettingsPath).Ticks.ToString(System.Globalization.CultureInfo.InvariantCulture),
             Text(reply, "lastWrite"));
+        Assert.Equal(0, _service.Stops);
+        Assert.False(reply.TryGetProperty("stopped", out _));
+    }
+
+    [Fact]
+    public async Task StartFromDefaults_StopsTheRunningServiceFirst()
+    {
+        File.WriteAllText(SettingsPath, "timeZone: [broken\n");
+        _service.Running = true;
+
+        var reply = await Send(Bridge(), """{"id":15,"type":"startFromDefaults"}""");
+
+        AssertOk(reply, 15);
+        Assert.True(Flag(reply, "saved"));
+        Assert.Equal(1, _service.Stops);
+        Assert.False(_service.Running);
+        Assert.True(Flag(reply, "stopped"));
+    }
+
+    [Fact]
+    public async Task StartFromDefaults_ServiceDoesNotStop_LeavesTheFile()
+    {
+        File.WriteAllText(SettingsPath, "timeZone: [broken\n");
+        _service.Running = true;
+        _service.StopWorks = false;
+
+        var reply = await Send(Bridge(), """{"id":16,"type":"startFromDefaults"}""");
+
+        AssertError(reply, 16, BridgeConstants.DefaultsNotWritten);
+        Assert.Equal("timeZone: [broken\n", File.ReadAllText(SettingsPath));
+        Assert.False(File.Exists(SettingsPath + ".bak"));
     }
 
     [Fact]
@@ -283,6 +447,74 @@ public sealed class SettingsBridgeTests : IDisposable
         Assert.Equal("home", reply.GetProperty("needsSignIn")[0].GetString());
         Assert.False(Flag(reply, "stale"));
         Assert.False(reply.TryGetProperty("folderError", out _));
+        Assert.False(reply.TryGetProperty("backgroundOn", out _));
+    }
+
+    [Fact]
+    public async Task Status_BackgroundOnButNotRunning_SaysSo()
+    {
+        _service.BackgroundEnabled = true;
+        _service.Status = new RunStatus("2026-12-10T12:28:00Z", true, 0, 0, 0, null, 2, 4242);
+
+        var reply = await Send(Bridge(), """{"id":15,"type":"status"}""");
+
+        Assert.Equal("stopped", Text(reply, "state"));
+        Assert.True(Flag(reply, "backgroundOn"));
+    }
+
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(false, false)]
+    public async Task Status_RunningOrBackgroundOff_LeavesBackgroundOnOut(bool running, bool backgroundEnabled)
+    {
+        _service.Running = running;
+        _service.BackgroundEnabled = backgroundEnabled;
+
+        var reply = await Send(Bridge(), """{"id":15,"type":"status"}""");
+
+        Assert.False(reply.TryGetProperty("backgroundOn", out _));
+    }
+
+    [Fact]
+    public async Task Status_StartStillStarting_LeavesBackgroundOnOutForAMinute()
+    {
+        _service.BackgroundEnabled = true;
+        _service.StartRuns = false;
+        _service.Launched = new FakeLaunched();
+        var bridge = Bridge();
+
+        AssertOk(await Send(bridge, """{"id":15,"type":"start"}"""), 15);
+        var starting = await Send(bridge, """{"id":16,"type":"status"}""");
+        _clock.Advance(Duration.FromSeconds(BridgeConstants.StartingGraceSeconds));
+        var later = await Send(bridge, """{"id":17,"type":"status"}""");
+
+        Assert.False(starting.TryGetProperty("backgroundOn", out _));
+        Assert.True(Flag(later, "backgroundOn"));
+    }
+
+    [Fact]
+    public async Task Status_BackgroundTurnedOnStillStarting_LeavesBackgroundOnOut()
+    {
+        _service.StartRuns = false;
+        _service.Launched = new FakeLaunched();
+        var bridge = Bridge();
+
+        await Send(bridge, """{"id":15,"type":"setBackground","enabled":true}""");
+        var reply = await Send(bridge, """{"id":16,"type":"status"}""");
+
+        Assert.True(_service.BackgroundEnabled);
+        Assert.False(reply.TryGetProperty("backgroundOn", out _));
+    }
+
+    [Fact]
+    public async Task Status_BackgroundCannotBeRead_LeavesBackgroundOnOut()
+    {
+        _service.ReadBackgroundFailure = new IOException("no registry");
+
+        var reply = await Send(Bridge(), """{"id":15,"type":"status"}""");
+
+        AssertOk(reply, 15);
+        Assert.False(reply.TryGetProperty("backgroundOn", out _));
     }
 
     [Fact]
@@ -410,7 +642,9 @@ public sealed class SettingsBridgeTests : IDisposable
             paths, _clock, new SignInCoordinator(_signIns, TimeSpan.FromMinutes(5)), service, _blocks,
             new GoogleClientSecretStore(TestTokenStores.Create(_ => null, protectionAvailable: true, _stores)),
             _env.GetValueOrDefault,
-            TimeSpan.FromMilliseconds(300));
+            Nonce,
+            TimeSpan.FromMilliseconds(300),
+            StartPoll);
     }
 
     [Fact]
@@ -460,14 +694,19 @@ public sealed class SettingsBridgeTests : IDisposable
     }
 
     [Fact]
-    public async Task SignIn_TimesOut_LeavesOldSignIn()
+    public async Task SignIn_TimesOut_SaysSo_AndLeavesOldSignIn()
     {
         var old = _signIns.Saved("work", [4, 5]);
         _signIns.WaitForCancel = true;
 
-        var reply = await Send(Bridge(signInTimeout: TimeSpan.FromMilliseconds(50)), """{"id":28,"type":"signIn","key":"work"}""");
+        var signIn = Send(Bridge(), """{"id":28,"type":"signIn","key":"work"}""");
+        await _signIns.Started.Task;
+        Assert.Equal(TimeSpan.FromMinutes(5), _signInTimers.Due);
+        _signInTimers.Fire();
+        var reply = await signIn;
 
-        AssertError(reply, 28, "Sign-in cancelled");
+        AssertError(reply, 28, "Sign-in timed out after 5 minutes. Try again.");
+        Assert.False(reply.TryGetProperty("cancelled", out _));
         Assert.Equal([4, 5], old.Data);
         Assert.Equal(0, old.Writes + old.Deletes);
     }
@@ -596,6 +835,27 @@ public sealed class SettingsBridgeTests : IDisposable
         _blocks.Failure = new PaddingConfigurationException(BridgeConstants.WorkNotSignedIn);
 
         AssertError(await Send(Bridge(), """{"id":40,"type":"countBlocks"}"""), 40, BridgeConstants.WorkNotSignedIn);
+    }
+
+    [Fact]
+    public async Task CountBlocks_NetworkFailure_IsTheStatusLineText()
+    {
+        _blocks.Failure = new HttpRequestException("No such host is known.");
+
+        AssertError(await Send(Bridge(), """{"id":40,"type":"countBlocks"}"""), 40, BridgeConstants.CalendarUnreachable);
+    }
+
+    [Fact]
+    public async Task SetBackground_NetworkFailure_IsTheStatusLineText()
+    {
+        _service.BackgroundFailure = new TimeoutException();
+        var failed = await Send(Bridge(), """{"id":41,"type":"setBackground","enabled":false}""");
+        _service.BackgroundFailure = null;
+        _service.StartFailure = new TimeoutException();
+        var startFailed = await Send(Bridge(), """{"id":42,"type":"setBackground","enabled":true}""");
+
+        AssertError(failed, 41, string.Format(BridgeConstants.BackgroundOffFailed, BridgeConstants.CalendarUnreachable));
+        AssertError(startFailed, 42, string.Format(BridgeConstants.BackgroundOnStartFailed, BridgeConstants.CalendarUnreachable));
     }
 
     [Fact]
@@ -781,7 +1041,9 @@ public sealed class SettingsBridgeTests : IDisposable
             paths, _clock, new SignInCoordinator(_signIns, TimeSpan.FromMinutes(5)), service, _blocks,
             new GoogleClientSecretStore(TestTokenStores.Create(_ => null, protectionAvailable: true, _stores)),
             _env.GetValueOrDefault,
-            TimeSpan.FromMilliseconds(300));
+            Nonce,
+            TimeSpan.FromMilliseconds(300),
+            StartPoll);
     }
 
     [Fact]
@@ -931,11 +1193,11 @@ public sealed class SettingsBridgeTests : IDisposable
     {
         var bridge = Bridge();
 
-        var set = await bridge.HandleAsync($$"""{"id":57,"type":"setGoogleSecret","secret":"{{Secret}}"}""", default);
-        var open = await bridge.HandleAsync("""{"id":58,"type":"open"}""", default);
+        var set = await bridge.HandleAsync(WithNonce($$"""{"id":57,"type":"setGoogleSecret","secret":"{{Secret}}"}"""), default);
+        var open = await bridge.HandleAsync(WithNonce("""{"id":58,"type":"open"}"""), default);
         var stored = _stores.Stores[Constants.GoogleClientSecretItem + Constants.ProtectedTokenFileExtension];
         var storedText = System.Text.Encoding.UTF8.GetString(stored.Data!);
-        var clear = await bridge.HandleAsync("""{"id":59,"type":"clearGoogleSecret"}""", default);
+        var clear = await bridge.HandleAsync(WithNonce("""{"id":59,"type":"clearGoogleSecret"}"""), default);
         var reopened = await Send(bridge, """{"id":60,"type":"open"}""");
 
         Assert.Equal(Secret, storedText);
@@ -1225,10 +1487,11 @@ public sealed class SettingsBridgeTests : IDisposable
         _service.StartRuns = false;
         _service.Launched = new FakeLaunched();
 
-        var reply = await Send(Bridge(), """{"id":121,"type":"start"}""");
+        var reply = await Send(Bridge(startWait: TimeSpan.FromSeconds(5)), """{"id":121,"type":"start"}""");
 
         AssertOk(reply, 121);
         Assert.False(reply.TryGetProperty("running", out _));
+        Assert.Equal(20, _startPolls);
     }
 
     [Fact]
@@ -1238,12 +1501,19 @@ public sealed class SettingsBridgeTests : IDisposable
         var launched = new FakeLaunched();
         _service.Launched = launched;
         _service.Status = new RunStatus("2026-12-10T15:30:00Z", true, 0, 0, 0, null, 2, 4242);
-        _ = Task.Delay(100).ContinueWith(_ => _service.Running = true);
+        _onStartPoll = polls =>
+        {
+            if (polls == 2)
+            {
+                _service.Running = true;
+            }
+        };
 
         var reply = await Send(Bridge(startWait: TimeSpan.FromSeconds(30)), """{"id":122,"type":"start"}""");
 
         AssertOk(reply, 122);
         Assert.True(Flag(reply, "running"));
+        Assert.Equal(2, _startPolls);
     }
 
     [Fact]
@@ -1276,13 +1546,12 @@ public sealed class SettingsBridgeTests : IDisposable
         _service.Launched = new FakeLaunched();
         _service.Status = new RunStatus("2026-12-10T15:30:00Z", true, 0, 0, 0, null, 2, 4242);
         var bridge = Bridge(startWait: TimeSpan.FromSeconds(30));
-        var watch = System.Diagnostics.Stopwatch.StartNew();
 
         var reply = await Send(bridge, """{"id":125,"type":"start"}""");
 
         AssertOk(reply, 125);
         Assert.True(Flag(reply, "running"));
-        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(10));
+        Assert.Equal(0, _startPolls);
     }
 
     private static readonly DateTime BeforeTheCheck = new(2026, 12, 10, 15, 0, 0, DateTimeKind.Utc);
@@ -1636,7 +1905,9 @@ public sealed class SettingsBridgeTests : IDisposable
             return Launched;
         }
 
-        public BackgroundState ReadBackground() =>
+        public Exception? ReadBackgroundFailure { get; set; }
+
+        public BackgroundState ReadBackground() => ReadBackgroundFailure is not null ? throw ReadBackgroundFailure :
             new(BackgroundEnabled || OtherPath is not null, BackgroundEnabled, BackgroundEnabled ? null : OtherPath);
 
         public ILaunchedProcess? SetBackground(bool enabled)
@@ -1713,6 +1984,46 @@ public sealed class SettingsBridgeTests : IDisposable
         public bool HasExited { get; set; }
         public bool Disposed { get; private set; }
         public void Dispose() => Disposed = true;
+    }
+
+    // Timers that fire only when Fire is called.
+    private sealed class ManualTimers : TimeProvider
+    {
+        private readonly List<Armed> _timers = [];
+
+        // The due time of the last timer made.
+        public TimeSpan? Due { get; private set; }
+
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+        {
+            lock (_timers)
+            {
+                _timers.Add(new Armed(callback, state));
+                Due = dueTime;
+            }
+            return new NoTimer();
+        }
+
+        public void Fire()
+        {
+            List<Armed> timers;
+            lock (_timers)
+            {
+                timers = [.. _timers];
+            }
+            timers.ForEach(t => t.Callback(t.State));
+        }
+
+        private sealed record Armed(TimerCallback Callback, object? State);
+
+        private sealed class NoTimer : ITimer
+        {
+            public bool Change(TimeSpan dueTime, TimeSpan period) => true;
+            public void Dispose()
+            {
+            }
+            public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+        }
     }
 
     private sealed class FakeBackgroundStart : IBackgroundStart

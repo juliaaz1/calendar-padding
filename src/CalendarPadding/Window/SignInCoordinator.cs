@@ -14,43 +14,50 @@ internal enum SignInOutcome
 {
     SignedIn,
     Busy,
-    Cancelled
+    Cancelled,
+    TimedOut
 }
 
 // Runs one sign-in or sign-out at a time and stops a sign-in on cancel, on timeout, or when the window closes.
-internal sealed class SignInCoordinator(ISignInService service, TimeSpan timeout)
+// time runs the timeout; it is the system clock when left out.
+internal sealed class SignInCoordinator(ISignInService service, TimeSpan timeout, TimeProvider? time = null)
 {
     private readonly Lock _lock = new();
+    private readonly TimeProvider _time = time ?? TimeProvider.System;
     private bool _busy;
     private CancellationTokenSource? _open;
 
     public async Task<SignInOutcome> SignInAsync(string key, CancellationToken windowClosing)
     {
         CancellationTokenSource open;
+        CancellationTokenSource timer;
         lock (_lock)
         {
             if (_busy)
             {
                 return SignInOutcome.Busy;
             }
-            open = CancellationTokenSource.CreateLinkedTokenSource(windowClosing);
+            timer = new CancellationTokenSource(timeout, _time);
+            open = CancellationTokenSource.CreateLinkedTokenSource(windowClosing, timer.Token);
             _open = open;
             _busy = true;
         }
         try
         {
-            open.CancelAfter(timeout);
             await service.SignInAsync(key, open.Token).ConfigureAwait(ConfigureAwaitOptions.ForceYielding);
             return SignInOutcome.SignedIn;
         }
         catch (Exception) when (open.IsCancellationRequested)
         {
-            return SignInOutcome.Cancelled;
+            return timer.IsCancellationRequested && !windowClosing.IsCancellationRequested
+                ? SignInOutcome.TimedOut
+                : SignInOutcome.Cancelled;
         }
         finally
         {
             Release();
             open.Dispose();
+            timer.Dispose();
         }
     }
 

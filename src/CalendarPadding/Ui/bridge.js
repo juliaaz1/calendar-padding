@@ -1,7 +1,9 @@
 // Sends requests to the program and matches each reply to its request by id. Messages the program sends on its own go to listeners by type.
+// Every request carries the nonce the program put in the page.
 (function (root) {
     'use strict';
 
+    const nonce = root.document.querySelector('meta[name="bridge-nonce"]').getAttribute('content');
     let nextId = 1;
     const pending = new Map();
     const listeners = new Map();
@@ -33,7 +35,7 @@
         return new Promise(function (resolve) {
             const id = nextId++;
             pending.set(id, resolve);
-            root.external.sendMessage(JSON.stringify(Object.assign({ id: id, type: type }, fields || {})));
+            root.external.sendMessage(JSON.stringify(Object.assign({}, fields || {}, { id: id, type: type, nonce: nonce })));
         });
     }
 

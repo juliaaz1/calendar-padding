@@ -13,6 +13,9 @@
     const HOUR_MS = 3600000;
     const DAY_MS = 86400000;
 
+    // The key of the work calendar, as the service names it.
+    const WORK_KEY = 'work';
+
     const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
     const DAY_NAMES = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
     const WORKDAYS = DAYS.slice(0, 5);
@@ -101,6 +104,28 @@
         const copy = Object.assign({}, match);
         copy[MATCH_FIELDS[kind]] = text;
         return copy;
+    }
+
+    // True when every event later matches is also matched by earlier. Text matches ignore case, as the service does.
+    function matchCovers(earlier, later) {
+        const kind = matchKind(earlier);
+        if (kind !== matchKind(later)) {
+            return false;
+        }
+        if (kind === 'meetings') {
+            return true;
+        }
+        const first = matchText(earlier).toLowerCase();
+        const second = matchText(later).toLowerCase();
+        if (first.trim() === '' || second.trim() === '') {
+            return false;
+        }
+        return kind === 'category' ? first === second : second.indexOf(first) >= 0;
+    }
+
+    // True when a rule above rules[index] matches every event it matches, so it never applies.
+    function ruleShadowed(rules, index) {
+        return rules.slice(0, index).some(function (rule) { return matchCovers(rule, rules[index]); });
     }
 
     function textLabel(kind) {
@@ -219,11 +244,21 @@
         return DAYS.filter(function (d) { return d === day ? !on : hasDay(current, d); });
     }
 
+    // A time in HH:mm form written the way this computer shows times, as the time boxes do, such as 02:00 PM or 14:00.
+    // Other text is returned as it is.
+    function timeText(text) {
+        const m = /^(\d{2}):(\d{2})$/.exec(String(text == null ? '' : text));
+        if (!m) {
+            return text;
+        }
+        return new Date(2000, 0, 1, Number(m[1]), Number(m[2])).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    }
+
     function keepFreeSummary(entry) {
-        const from = entry.from || '…';
-        const to = entry.to || '…';
+        const from = entry.from ? timeText(entry.from) : '…';
+        const to = entry.to ? timeText(entry.to) : '…';
         if (typeof entry.minutes === 'number') {
-            const at = entry.prefer ? ', at ' + entry.prefer + ' if it can' : '';
+            const at = entry.prefer ? ', at ' + timeText(entry.prefer) + ' if it can' : '';
             return 'Keep ' + entry.minutes + ' minutes free between ' + from + ' and ' + to + at;
         }
         return 'Keep ' + from + ' to ' + to + ' free';
@@ -389,13 +424,13 @@
 
     const FRIENDLY = [
         [/^keepFree lists \d+ rules but allows at most (\d+)\.$/, function (m) { return 'You can keep up to ' + m[1] + ' times free. Remove some.'; }],
-        [/\.prefer must be between (\S+) and (\S+)\.$/, function (m) { return 'Pick a time from ' + m[1] + ' to ' + m[2] + '.'; }],
+        [/\.prefer must be between (\S+) and (\S+)\.$/, function (m) { return 'Pick a time from ' + timeText(m[1]) + ' to ' + timeText(m[2]) + '.'; }],
         [/ is -?\d+ but must be between (-?\d+) and (-?\d+)\.$/, function (m) { return 'Use a number from ' + m[1] + ' to ' + m[2] + '.'; }],
         [/^timeZone is required\.$/, function () { return 'Pick a time zone.'; }],
         [/ is not a known IANA time zone\.$/, function () { return 'Pick a time zone from the list.'; }],
         [/ is required\.$/, function () { return 'Fill this in.'; }],
         [/ must not be empty\.$/, function () { return 'Fill this in.'; }],
-        [/ is not a time in HH:mm form\.$/, function () { return 'Enter a time such as 09:30.'; }],
+        [/ is not a time in HH:mm form\.$/, function () { return 'Enter a time such as ' + timeText('09:30') + '.'; }],
         [/ must be after \S+\.$/, function () { return 'Pick a time after the start.'; }],
         [/\.prefer needs minutes\.$/, function () { return 'Set how long to keep free before picking a preferred start.'; }],
         [/ needs one of titleContains/, function () { return 'Choose what to match and enter its text.'; }],
@@ -454,6 +489,7 @@
     }
 
     // The service line in the title bar. tone is ok, bad or off. A last check older than the stale limit (the longer of two polls and five minutes) counts as not running.
+    // A service that isn't running while Run in the background is on reads as bad, unless a settings or check error says why.
     function statusLine(status, nowMs) {
         if (!status) {
             return { tone: 'off', text: 'Checking whether calendar padding is running.' };
@@ -467,6 +503,9 @@
         const prefix = running ? 'Running.' : 'Not running.';
         if (status.settingsError) {
             return { tone: 'bad', text: prefix + ' Your saved settings are not in use: ' + status.settingsError };
+        }
+        if (!running && status.backgroundOn && status.lastCheckOk !== false) {
+            return { tone: 'bad', text: 'Run in the background is on, but calendar padding isn’t running. Press Start under General.' };
         }
         if (status.signedInSinceCheck || status.settingsSavedSinceCheck) {
             const done = status.signedInSinceCheck ? ' Signed in.' : ' Settings saved.';
@@ -508,14 +547,14 @@
     }
 
     function signInName(entry) {
-        return entry.key.toLowerCase() === 'work' ? 'your work calendar' : entry.key;
+        return entry.key.toLowerCase() === WORK_KEY ? 'your work calendar' : entry.key;
     }
 
     // The notice at the top of every page: the work calendar when it isn't signed in, or else the first calendar whose saved
     // sign-in the last check couldn't use, work first. null when no sign-in needs doing.
     function signInNotice(calendars) {
         const list = calendars || [];
-        const work = list.find(function (c) { return c.key.toLowerCase() === 'work'; }) || null;
+        const work = list.find(function (c) { return c.key.toLowerCase() === WORK_KEY; }) || null;
         if (work && work.state === 'signedOut') {
             return { key: work.key, text: 'Sign in to your work calendar to start padding.', button: 'Sign in' };
         }
@@ -615,6 +654,7 @@
     }
 
     root.PadLogic = {
+        WORK_KEY: WORK_KEY,
         MIN_PADDING: MIN_PADDING,
         MAX_PADDING: MAX_PADDING,
         MAX_KEEP_FREE: MAX_KEEP_FREE,
@@ -629,6 +669,7 @@
         matchText: matchText,
         withMatchKind: withMatchKind,
         withMatchText: withMatchText,
+        ruleShadowed: ruleShadowed,
         textLabel: textLabel,
         describeRule: describeRule,
         eventName: eventName,
@@ -645,6 +686,7 @@
         keepFreeDays: keepFreeDays,
         hasDay: hasDay,
         toggleDay: toggleDay,
+        timeText: timeText,
         keepFreeSummary: keepFreeSummary,
         newDailyLimit: newDailyLimit,
         countKind: countKind,

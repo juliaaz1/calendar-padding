@@ -61,12 +61,13 @@
     }
 
     // A labelled input with an optional hint, environment note and its error slot.
-    // o: { label, key, path, errorPaths, value, type, width, placeholder, hint, note, oninput, onchange, min, max, inputmode, autocomplete, plain }
+    // o: { label, key, path, errorPaths, errorId, value, type, width, placeholder, hint, note, oninput, onchange, min, max, inputmode, autocomplete, plain }
+    // With errorId, the input is described by that existing error slot and gets none of its own.
     function field(o) {
         const inputId = newId('f');
         const hintId = o.hint ? inputId + '-hint' : null;
         const noteId = o.note ? inputId + '-note' : null;
-        const errorId = inputId + '-error';
+        const errorId = o.errorId || inputId + '-error';
         const input = h('input', {
             id: inputId,
             type: o.type || 'text',
@@ -90,7 +91,7 @@
             input,
             o.hint ? h('span', { class: 'hint', id: hintId, text: o.hint }) : null,
             environmentNote(o.note, noteId),
-            errorSlot(o.errorPaths || o.path || '', errorId)
+            o.errorId ? null : errorSlot(o.errorPaths || o.path || '', errorId)
         ]);
     }
 
@@ -105,10 +106,10 @@
         ]);
     }
 
-    // A labelled select. options: [{ value, label }].
+    // A labelled select. options: [{ value, label }]. errorId, when given, is the id of its error slot.
     function selectField(o) {
         const selectId = newId('s');
-        const errorId = selectId + '-error';
+        const errorId = o.errorId || selectId + '-error';
         const select = h('select', {
             id: selectId,
             class: 'input select' + (o.width ? ' w-' + o.width : ''),
@@ -156,7 +157,7 @@
     }
 
     // Keeps keyboard focus on the element with the same data-key after the page is rebuilt.
-    // A text box that keeps focus also keeps what was typed in it and the caret.
+    // A text box that keeps focus also keeps what was typed in it, and the caret where the box has one (an email box has none).
     function keepFocus(rebuild, fallbackKey) {
         const active = doc.activeElement;
         const key = active && active.getAttribute ? active.getAttribute('data-key') : null;
@@ -172,7 +173,9 @@
         const now = doc.activeElement;
         if (typing && target === key && isTextInput(now) && now.getAttribute('data-key') === key) {
             now.value = typing.value;
-            now.setSelectionRange(typing.start, typing.end);
+            if (typing.start != null) {
+                now.setSelectionRange(typing.start, typing.end);
+            }
         }
     }
 

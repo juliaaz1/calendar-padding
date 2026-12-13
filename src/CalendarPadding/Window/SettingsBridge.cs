@@ -9,7 +9,8 @@ using NodaTime.Text;
 namespace CalendarPadding.Window;
 
 // Answers the settings page's messages. Each request is JSON {id, type, ...}; each reply is {id, ok, error?, ...}.
-// processEnv reads this computer's environment variables. startWait is how long start waits to see the service run.
+// processEnv reads this computer's environment variables. nonce is the value the page was served with; requests without it
+// are refused. startWait is how long start waits to see the service run, counted in polls; pollWait waits between polls.
 internal sealed class SettingsBridge(
     BridgePaths paths,
     IClock clock,
@@ -18,12 +19,18 @@ internal sealed class SettingsBridge(
     IBlockOperations blocks,
     GoogleClientSecretStore googleSecret,
     Func<string, string?> processEnv,
-    TimeSpan? startWait = null)
+    string nonce,
+    TimeSpan? startWait = null,
+    Func<TimeSpan, CancellationToken, Task>? pollWait = null)
 {
     private static readonly InstantPattern StatusTime = InstantPattern.CreateWithInvariantCulture(Constants.StatusTimeFormat);
-    private readonly TimeSpan _startWait = startWait ?? TimeSpan.FromMilliseconds(BridgeConstants.StartWaitMilliseconds);
+    private static readonly TimeSpan StartPoll = TimeSpan.FromMilliseconds(BridgeConstants.StartPollMilliseconds);
+    private readonly int _startPolls =
+        (int)Math.Ceiling((startWait ?? TimeSpan.FromMilliseconds(BridgeConstants.StartWaitMilliseconds)) / StartPoll);
+    private readonly Func<TimeSpan, CancellationToken, Task> _pollWait = pollWait ?? ((wait, ct) => Task.Delay(wait, ct));
     private readonly Lock _gate = new();
     private bool _removing;
+    private Instant? _stillStartingAt;
     private volatile bool _dirty;
 
     // True while the page reports changes that are not saved.
@@ -40,8 +47,8 @@ internal sealed class SettingsBridge(
         {
             request = null;
         }
-        var reply = request is null
-            ? Failed(BridgeConstants.BadRequest)
+        var reply = request is null ? Failed(BridgeConstants.BadRequest)
+            : !BridgeNonce.Matches(nonce, request.Nonce) ? Failed(BridgeConstants.NotFromThePage)
             : await AnswerAsync(request, ct);
         reply.Id = request?.Id;
         return JsonSerializer.Serialize(reply, BridgeJsonContext.Default.BridgeReply);
@@ -80,9 +87,12 @@ internal sealed class SettingsBridge(
         }
         catch (Exception ex)
         {
-            return Failed(ErrorText.Describe(ex));
+            return Failed(PlainError(ex));
         }
     }
+
+    // ex in the words the status line uses for a check error.
+    private static string PlainError(Exception ex) => StatusText.ForCheckError(ErrorText.Describe(ex))!;
 
     private BridgeReply Open()
     {
@@ -174,15 +184,26 @@ internal sealed class SettingsBridge(
         };
     }
 
+    // Stops a running service, then writes the defaults.
     private BridgeReply StartFromDefaults()
     {
+        var wasRunning = IsRunningOrFalse();
+        if (wasRunning && !service.TryStop())
+        {
+            return new BridgeReply { Ok = false, Error = BridgeConstants.DefaultsNotWritten, Running = true };
+        }
+        bool? stopped = wasRunning ? true : null;
         var saved = SettingsFile.StartFromDefaults(paths.SettingsFile);
         if (!saved.Saved)
         {
-            return new BridgeReply { Ok = true, Saved = false, Errors = FieldErrors.From(saved.Errors, null), LastWrite = Ticks(saved.NewLastWrite) };
+            return new BridgeReply
+            {
+                Ok = true, Saved = false, Stopped = stopped, Errors = FieldErrors.From(saved.Errors, null), LastWrite = Ticks(saved.NewLastWrite)
+            };
         }
         var reply = Open();
         reply.Saved = true;
+        reply.Stopped = stopped;
         return reply;
     }
 
@@ -218,6 +239,7 @@ internal sealed class SettingsBridge(
             PollMinutes = status?.PollMinutes,
             NeedsSignIn = status?.NeedsSignIn,
             Stale = IsStale(status),
+            BackgroundOn = !running && !Starting() && EnabledHereOrFalse() ? true : null,
             FolderError = folderError,
             DataFolder = paths.ServiceDataFolder
         };
@@ -405,6 +427,8 @@ internal sealed class SettingsBridge(
         {
             SignInOutcome.SignedIn => new BridgeReply { Ok = true },
             SignInOutcome.Busy => Failed(BridgeConstants.SignInBusy),
+            SignInOutcome.TimedOut => Failed(string.Format(
+                CultureInfo.InvariantCulture, BridgeConstants.SignInTimedOut, BridgeConstants.SignInTimeoutMinutes)),
             _ => new BridgeReply { Ok = false, Error = BridgeConstants.SignInCancelled, Cancelled = true }
         };
     }
@@ -493,7 +517,7 @@ internal sealed class SettingsBridge(
         {
             var state = Background();
             state.Ok = false;
-            state.Error = string.Format(BridgeConstants.BackgroundOnStartFailed, ErrorText.Describe(ex));
+            state.Error = string.Format(BridgeConstants.BackgroundOnStartFailed, PlainError(ex));
             return state;
         }
         catch (PaddingConfigurationException ex)
@@ -503,13 +527,13 @@ internal sealed class SettingsBridge(
         catch (Exception ex)
         {
             return Failed(string.Format(
-                enabled ? BridgeConstants.BackgroundOnFailed : BridgeConstants.BackgroundOffFailed, ErrorText.Describe(ex)));
+                enabled ? BridgeConstants.BackgroundOnFailed : BridgeConstants.BackgroundOffFailed, PlainError(ex)));
         }
         using (child)
         {
-            if (enabled && !wasRunning)
+            if (enabled && !wasRunning && await WaitForStartAsync(child, started, ct) == StartOutcome.StillStarting)
             {
-                await WaitForStartAsync(child, started, ct);
+                MarkStillStarting();
             }
         }
         return Background();
@@ -538,21 +562,42 @@ internal sealed class SettingsBridge(
         }
         using (child)
         {
-            return await WaitForStartAsync(child, started, ct) switch
+            switch (await WaitForStartAsync(child, started, ct))
             {
-                StartOutcome.Running => new BridgeReply { Ok = true, Running = true },
-                StartOutcome.Stopped => new BridgeReply { Ok = false, Error = StoppedReason(started), Running = false },
-                _ => new BridgeReply { Ok = true }
-            };
+                case StartOutcome.Running:
+                    return new BridgeReply { Ok = true, Running = true };
+                case StartOutcome.Stopped:
+                    return new BridgeReply { Ok = false, Error = StoppedReason(started), Running = false };
+                default:
+                    MarkStillStarting();
+                    return new BridgeReply { Ok = true };
+            }
+        }
+    }
+
+    private void MarkStillStarting()
+    {
+        lock (_gate)
+        {
+            _stillStartingAt = clock.GetCurrentInstant();
+        }
+    }
+
+    // True for StartingGraceSeconds after a start from this window replied that the service was still starting.
+    private bool Starting()
+    {
+        lock (_gate)
+        {
+            return _stillStartingAt is { } at
+                && clock.GetCurrentInstant() < at + Duration.FromSeconds(BridgeConstants.StartingGraceSeconds);
         }
     }
 
     // Waits until the service has checked since started, the started process ends, a service seen running stops, or the wait is over.
     private async Task<StartOutcome> WaitForStartAsync(ILaunchedProcess? child, Instant started, CancellationToken ct)
     {
-        var deadline = DateTime.UtcNow + _startWait;
         var seenRunning = false;
-        while (true)
+        for (var polls = 0; ; polls++)
         {
             var running = IsRunningOrFalse();
             if (child is { HasExited: true } || (seenRunning && !running))
@@ -564,11 +609,11 @@ internal sealed class SettingsBridge(
             {
                 return StartOutcome.Running;
             }
-            if (DateTime.UtcNow >= deadline)
+            if (polls >= _startPolls)
             {
                 return running ? StartOutcome.Running : StartOutcome.StillStarting;
             }
-            await Task.Delay(TimeSpan.FromMilliseconds(BridgeConstants.StartPollMilliseconds), ct);
+            await _pollWait(StartPoll, ct);
         }
     }
 
