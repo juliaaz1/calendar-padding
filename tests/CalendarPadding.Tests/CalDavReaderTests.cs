@@ -269,6 +269,75 @@ public sealed class CalDavReaderTests
     }
 
     [Fact]
+    public async Task Read_BodyStreamedPastTheLimit_StopsReadingAtTheLimit()
+    {
+        var body = new CountingBodyStream(3 * Constants.MaxCalendarResponseBytes);
+        using var http = new HttpClient(new StreamingBodyHandler(MultiStatus, body));
+        var reader = new CalDavReader("personal", http, Url, "sample-user", "sample-pass", Zone, NullLogger<CalDavReader>.Instance);
+
+        var error = await Assert.ThrowsAsync<PaddingConfigurationException>(() => reader.ReadAsync(Window, CancellationToken.None));
+
+        Assert.Contains("20 MB", error.Message);
+        Assert.True(body.Produced <= Constants.MaxCalendarResponseBytes + Constants.HttpReadChunkBytes, $"Read {body.Produced} bytes.");
+    }
+
+    private static readonly Uri ICloudUrl = new("https://caldav.icloud.com/123/calendars/home/");
+
+    private static CalDavReader CreateICloud(FakeHttpHandler handler) =>
+        new("personal", new HttpClient(handler), ICloudUrl, "sample-user", "sample-pass", Zone, NullLogger<CalDavReader>.Instance);
+
+    [Theory]
+    [InlineData(HttpStatusCode.MovedPermanently)]
+    [InlineData(HttpStatusCode.Found)]
+    [InlineData(HttpStatusCode.TemporaryRedirect)]
+    [InlineData(HttpStatusCode.PermanentRedirect)]
+    public async Task Read_RedirectToAHostOfTheSameSite_IsSentAgainWithTheSignIn(HttpStatusCode redirect)
+    {
+        var handler = new FakeHttpHandler((request, _) => request.RequestUri!.Host == "caldav.icloud.com"
+            ? new FakeResponse(redirect, null, Location: "https://p12-caldav.icloud.com/123/calendars/home/")
+            : new FakeResponse(MultiStatus, Multistatus(GoodObject("caldav-1"))));
+
+        var read = await CreateICloud(handler).ReadAsync(Window, CancellationToken.None);
+
+        Assert.Equal("caldav-1@example.com", Assert.Single(read.Events).Id);
+        Assert.Equal(2, handler.Requests.Count);
+        var again = handler.Requests[1];
+        Assert.Equal("https://p12-caldav.icloud.com/123/calendars/home/", again.Url.ToString());
+        Assert.Equal("REPORT", again.Method.Method);
+        Assert.Equal(handler.Requests[0].Body, again.Body);
+        Assert.Equal("1", Assert.Single(again.Headers["Depth"]));
+        var expected = Convert.ToBase64String(Encoding.UTF8.GetBytes("sample-user:sample-pass"));
+        Assert.Equal("Basic " + expected, Assert.Single(again.Headers["Authorization"]));
+    }
+
+    [Theory]
+    [InlineData("https://caldav.example.net/123/calendars/home/")]
+    [InlineData("https://icloud.com.example.net/123/calendars/home/")]
+    [InlineData("http://p12-caldav.icloud.com/123/calendars/home/")]
+    public async Task Read_RedirectToAnotherSiteOrToHttp_StopsWithoutSendingTheSignIn(string location)
+    {
+        var handler = new FakeHttpHandler((_, _) => new FakeResponse(HttpStatusCode.MovedPermanently, null, Location: location));
+
+        var error = await Assert.ThrowsAsync<HttpRequestException>(() => CreateICloud(handler).ReadAsync(Window, CancellationToken.None));
+
+        Assert.Equal(HttpStatusCode.MovedPermanently, error.StatusCode);
+        Assert.Single(handler.Requests);
+    }
+
+    [Fact]
+    public async Task Read_TooManyRedirects_Stops()
+    {
+        var count = 0;
+        var handler = new FakeHttpHandler((_, _) =>
+            new FakeResponse(HttpStatusCode.TemporaryRedirect, null, Location: $"https://p{++count}-caldav.icloud.com/123/calendars/home/"));
+
+        var error = await Assert.ThrowsAsync<HttpRequestException>(() => CreateICloud(handler).ReadAsync(Window, CancellationToken.None));
+
+        Assert.Equal(HttpStatusCode.TemporaryRedirect, error.StatusCode);
+        Assert.Equal(Constants.GraphMaxRedirects + 1, handler.Requests.Count);
+    }
+
+    [Fact]
     public async Task Read_AsksForXml()
     {
         var handler = new FakeHttpHandler((_, _) => new FakeResponse(MultiStatus, Fixture()));

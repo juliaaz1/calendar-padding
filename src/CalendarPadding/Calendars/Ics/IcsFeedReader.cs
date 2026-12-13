@@ -1,3 +1,4 @@
+using System.Net;
 using System.Net.Http.Headers;
 using Microsoft.Extensions.Logging;
 using NodaTime;
@@ -20,11 +21,13 @@ public sealed class IcsFeedReader(
 
     public async Task<CalendarRead> ReadAsync(Interval window, CancellationToken ct)
     {
-        using var request = new HttpRequestMessage(HttpMethod.Get, url);
-        request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue(Constants.IcsAcceptType));
-        using var response = await http.SendAsync(request, ct);
-        response.EnsureSuccessStatusCode();
-        var text = (await ReadLimits.ReadBodyAsync(response.Content, Constants.MaxCalendarResponseBytes, ct)).TrimStart(LeadingBlanks);
+        var answer = await CalendarHttp.ReadAsync(http, new Uri(url), Request, _ => true, IsSuccess, ct);
+        if (!IsSuccess(answer.Status))
+        {
+            throw new HttpRequestException(
+                $"The ICS feed answered {(int)answer.Status}.", null, answer.Status);
+        }
+        var text = answer.Body!.TrimStart(LeadingBlanks);
         if (text.Length == 0)
         {
             throw new InvalidDataException("The ICS feed returned an empty body.");
@@ -38,4 +41,13 @@ public sealed class IcsFeedReader(
         _logger.LogInformation("Read {Count} events from ICS feed {Key}", read.Events.Count, Key);
         return read;
     }
+
+    private static HttpRequestMessage Request(Uri address)
+    {
+        var request = new HttpRequestMessage(HttpMethod.Get, address);
+        request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue(Constants.IcsAcceptType));
+        return request;
+    }
+
+    private static bool IsSuccess(HttpStatusCode status) => (int)status is >= 200 and <= 299;
 }

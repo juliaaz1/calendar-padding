@@ -29,7 +29,7 @@ public sealed class GraphRetryHandler(
     }
 
     // Throws TaskCanceledException with an inner TimeoutException when the attempt runs out of time, as HttpClient does
-    // for its own timeout.
+    // for its own timeout, and the error of ReadLimits when the body is larger than MaxCalendarResponseBytes.
     private async Task<HttpResponseMessage> SendAttemptAsync(HttpRequestMessage request, CancellationToken ct)
     {
         using var timeout = new CancellationTokenSource(attemptTimeout, time);
@@ -38,8 +38,17 @@ public sealed class GraphRetryHandler(
         try
         {
             response = await base.SendAsync(request, linked.Token);
-            await response.Content.LoadIntoBufferAsync(linked.Token);
+            if (response.Content.Headers.ContentLength > Constants.MaxCalendarResponseBytes)
+            {
+                throw ReadLimits.TooLarge(Constants.MaxCalendarResponseBytes);
+            }
+            await response.Content.LoadIntoBufferAsync(Constants.MaxCalendarResponseBytes, linked.Token);
             return response;
+        }
+        catch (HttpRequestException ex) when (ex.HttpRequestError == HttpRequestError.ConfigurationLimitExceeded)
+        {
+            response?.Dispose();
+            throw ReadLimits.TooLarge(Constants.MaxCalendarResponseBytes);
         }
         catch (OperationCanceledException ex) when (timeout.IsCancellationRequested && !ct.IsCancellationRequested)
         {

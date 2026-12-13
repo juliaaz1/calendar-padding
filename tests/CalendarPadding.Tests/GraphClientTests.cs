@@ -317,6 +317,23 @@ public sealed class GraphClientTests
         Assert.DoesNotContain("Not found.", ex.Message);
     }
 
+    [Fact]
+    public async Task Get_BodyStreamedPastTheLimit_StopsReadingNearTheLimit()
+    {
+        var body = new CountingBodyStream(3 * Constants.MaxCalendarResponseBytes);
+        var client = new GraphClient(GraphClient.CreateHttpClient(
+            new FakeTokenProvider(),
+            new StreamingBodyHandler(HttpStatusCode.OK, body),
+            new FixedTime(Now),
+            (_, _) => Task.CompletedTask,
+            TimeSpan.FromSeconds(Constants.GraphAttemptTimeoutSeconds)));
+
+        var error = await Assert.ThrowsAsync<PaddingConfigurationException>(() => ReadPage(client));
+
+        Assert.Contains("20 MB", error.Message);
+        Assert.True(body.Produced <= Constants.MaxCalendarResponseBytes + Constants.BytesPerMegabyte, $"Read {body.Produced} bytes.");
+    }
+
     private static readonly TimeSpan ShortAttemptTimeout = TimeSpan.FromMilliseconds(200);
 
     private sealed class SlowHandler(Func<int, CancellationToken, Task<HttpResponseMessage>> respond) : HttpMessageHandler

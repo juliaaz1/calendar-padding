@@ -92,7 +92,7 @@ using var sigterm = PosixSignalRegistration.Create(PosixSignal.SIGTERM, context 
     cts.Cancel();
 });
 
-using var extrasHttp = new HttpClient();
+using var extrasHttp = CalendarHttp.CreateClient();
 var tokenStores = new TokenStoreFactory(Environment.GetEnvironmentVariable, loggerFactory.CreateLogger<TokenStoreFactory>());
 
 try

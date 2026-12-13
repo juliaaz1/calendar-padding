@@ -32,24 +32,23 @@ public sealed class CalDavReader(
 
     public async Task<CalendarRead> ReadAsync(Interval window, CancellationToken ct)
     {
-        using var request = new HttpRequestMessage(new HttpMethod(Constants.CalDavReportMethod), calendarUrl);
-        request.Headers.Add(Constants.CalDavDepthHeader, Constants.CalDavDepthValue);
-        request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue(Constants.CalDavContentType));
-        var credentials = Convert.ToBase64String(Encoding.UTF8.GetBytes(username + Constants.BasicCredentialSeparator + password));
-        request.Headers.Authorization = new AuthenticationHeaderValue(Constants.BasicScheme, credentials);
-        request.Content = new StringContent(BuildQuery(window), Encoding.UTF8, Constants.CalDavContentType);
-
-        using var response = await http.SendAsync(request, ct);
-        if (response.StatusCode != HttpStatusCode.MultiStatus)
+        var query = BuildQuery(window);
+        var answer = await CalendarHttp.ReadAsync(
+            http,
+            calendarUrl,
+            address => Request(address, query),
+            address => CalendarHttp.SameSite(calendarUrl, address),
+            status => status == HttpStatusCode.MultiStatus,
+            ct);
+        if (answer.Status != HttpStatusCode.MultiStatus)
         {
             throw new HttpRequestException(
-                $"The CalDAV server answered {(int)response.StatusCode} instead of 207.",
+                $"The CalDAV server answered {(int)answer.Status} instead of 207.",
                 null,
-                response.StatusCode);
+                answer.Status);
         }
-        var body = await ReadLimits.ReadBodyAsync(response.Content, Constants.MaxCalendarResponseBytes, ct);
 
-        var document = ParseMultistatus(body);
+        var document = ParseMultistatus(answer.Body!);
         CheckResponseStatuses(document);
         if (!document.Root!.Elements(Dav + "response").Any() && !_warnedNoItems)
         {
@@ -106,6 +105,17 @@ public sealed class CalDavReader(
 
         _logger.LogInformation("Read {Count} events from CalDAV calendar {Key}", events.Count, Key);
         return new CalendarRead(events, complete && failedObjects == 0 && missingObjects == 0);
+    }
+
+    private HttpRequestMessage Request(Uri address, string query)
+    {
+        var request = new HttpRequestMessage(new HttpMethod(Constants.CalDavReportMethod), address);
+        request.Headers.Add(Constants.CalDavDepthHeader, Constants.CalDavDepthValue);
+        request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue(Constants.CalDavContentType));
+        var credentials = Convert.ToBase64String(Encoding.UTF8.GetBytes(username + Constants.BasicCredentialSeparator + password));
+        request.Headers.Authorization = new AuthenticationHeaderValue(Constants.BasicScheme, credentials);
+        request.Content = new StringContent(query, Encoding.UTF8, Constants.CalDavContentType);
+        return request;
     }
 
     private static XDocument ParseMultistatus(string body)
