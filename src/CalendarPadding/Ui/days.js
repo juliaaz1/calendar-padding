@@ -39,6 +39,7 @@
         });
         box.querySelector('input').setAttribute('aria-describedby', descId);
         const kind = on ? L.countKind(limit) : 'meetings';
+        const countErrorId = D.newId('e');
         return h('section', { class: 'card', 'aria-label': 'Daily limit' }, [
             box,
             h('p', { class: 'card-text indented', id: descId, text: 'Once a day has this many meetings, the rest of the workday shows as Busy, so nobody can book more.' }),
@@ -71,6 +72,7 @@
                         key: 'limit-count',
                         path: 'dailyLimit.countWhen',
                         errorPaths: 'dailyLimit.countWhen dailyLimit.countWhen.meetings',
+                        errorId: countErrorId,
                         value: kind,
                         width: 'match',
                         options: L.COUNT_KINDS,
@@ -81,6 +83,7 @@
                     }),
                     kind === 'meetings' ? null : D.field({
                         label: L.textLabel(kind), key: 'limit-count-text', width: 'text',
+                        path: 'dailyLimit.countWhen', errorId: countErrorId,
                         value: L.matchText(limit.countWhen),
                         oninput: function (e) {
                             const value = e.target.value;
@@ -132,6 +135,7 @@
         const days = L.keepFreeDays(entry());
         const path = 'keepFree[' + i + ']';
         const name = entry().label || 'time to keep free ' + (i + 1);
+        const daysErrorId = D.newId('e');
         return h('div', { class: 'tinted' }, [
             h('div', { class: 'row tight' }, [
                 h('div', { class: 'row-text wide' }, [
@@ -140,7 +144,7 @@
                     h('div', { class: 'row-problem', 'data-error-prefix': path, hidden: true, text: 'Needs a fix. Open it to see what.' })
                 ]),
                 h('div', { class: 'days-wrap' }, [
-                    h('div', { class: 'days', role: 'group', 'aria-label': 'Days for ' + name }, L.DAYS.map(function (day, n) {
+                    h('div', { class: 'days', role: 'group', 'aria-label': 'Days for ' + name, 'aria-describedby': daysErrorId }, L.DAYS.map(function (day, n) {
                         const pressed = L.hasDay(days, day);
                         return h('button', {
                             type: 'button',
@@ -153,7 +157,7 @@
                             }
                         }, day.slice(0, 2));
                     })),
-                    D.errorSlot(path + '.days')
+                    D.errorSlot(path + '.days', daysErrorId)
                 ]),
                 D.button({
                     text: open ? 'Close' : 'Edit',

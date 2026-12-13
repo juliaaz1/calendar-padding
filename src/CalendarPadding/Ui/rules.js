@@ -92,6 +92,7 @@
         const padding = L.effectivePadding(rule, s.doc.defaultPadding);
         const defaultLabel = (s.doc.defaultPadding && s.doc.defaultPadding.label) || 'Padding';
         const path = 'rules[' + i + ']';
+        const matchErrorId = D.newId('e');
         return h('div', { class: 'editor', id: id }, [
             h('div', { class: 'editor-line' }, [
                 D.selectField({
@@ -99,6 +100,7 @@
                     key: 'rule-' + i + '-kind',
                     path: path,
                     errorPaths: path + ' ' + path + '.meetings',
+                    errorId: matchErrorId,
                     value: kind,
                     width: 'match',
                     options: L.RULE_KINDS,
@@ -110,6 +112,8 @@
                 kind === 'meetings' ? null : D.field({
                     label: L.textLabel(kind),
                     key: 'rule-' + i + '-text',
+                    path: path,
+                    errorId: matchErrorId,
                     value: L.matchText(rule),
                     placeholder: 'For example, Gym',
                     width: 'text',

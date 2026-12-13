@@ -413,7 +413,10 @@
     function renderStatus() {
         const line = L.statusLine(state.status, Date.now());
         doc.getElementById('service-dot').className = 'dot ' + line.tone;
-        doc.getElementById('service-text').textContent = line.text;
+        const text = doc.getElementById('service-text');
+        if (text.textContent !== line.text) {
+            text.textContent = line.text;
+        }
     }
 
     // Checking and saving.
