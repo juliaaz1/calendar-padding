@@ -21,6 +21,8 @@ public sealed class SettingsBridgeTests : IDisposable
     private readonly FakeTokenStores _stores = new();
     private readonly Dictionary<string, string> _env = new() { [Constants.MsClientIdEnv] = "sample-ms-id" };
 
+    private readonly ManualTimers _signInTimers = new();
+
     // The waits between start polls so far. _onStartPoll runs at each, with the count.
     private int _startPolls;
     private Action<int>? _onStartPoll;
@@ -48,11 +50,11 @@ public sealed class SettingsBridgeTests : IDisposable
     private BridgePaths Paths(string? backgroundUnavailable = null) =>
         new(SettingsPath, Path.Combine(_dir, "data"), Path.Combine(_dir, "data"), Path.Combine(_dir, "calendar-padding.exe"), backgroundUnavailable);
 
-    private SettingsBridge Bridge(string? backgroundUnavailable = null, TimeSpan? signInTimeout = null, TimeSpan? startWait = null) =>
+    private SettingsBridge Bridge(string? backgroundUnavailable = null, TimeSpan? startWait = null) =>
         new(
             Paths(backgroundUnavailable),
             _clock,
-            new SignInCoordinator(_signIns, signInTimeout ?? TimeSpan.FromMinutes(5)),
+            new SignInCoordinator(_signIns, TimeSpan.FromMinutes(5), _signInTimers),
             _service,
             _blocks,
             new GoogleClientSecretStore(TestTokenStores.Create(_ => null, protectionAvailable: true, _stores)),
@@ -659,14 +661,19 @@ public sealed class SettingsBridgeTests : IDisposable
     }
 
     [Fact]
-    public async Task SignIn_TimesOut_LeavesOldSignIn()
+    public async Task SignIn_TimesOut_SaysSo_AndLeavesOldSignIn()
     {
         var old = _signIns.Saved("work", [4, 5]);
         _signIns.WaitForCancel = true;
 
-        var reply = await Send(Bridge(signInTimeout: TimeSpan.FromMilliseconds(50)), """{"id":28,"type":"signIn","key":"work"}""");
+        var signIn = Send(Bridge(), """{"id":28,"type":"signIn","key":"work"}""");
+        await _signIns.Started.Task;
+        Assert.Equal(TimeSpan.FromMinutes(5), _signInTimers.Due);
+        _signInTimers.Fire();
+        var reply = await signIn;
 
-        AssertError(reply, 28, "Sign-in cancelled");
+        AssertError(reply, 28, "Sign-in timed out after 5 minutes. Try again.");
+        Assert.False(reply.TryGetProperty("cancelled", out _));
         Assert.Equal([4, 5], old.Data);
         Assert.Equal(0, old.Writes + old.Deletes);
     }
@@ -1923,6 +1930,46 @@ public sealed class SettingsBridgeTests : IDisposable
         public bool HasExited { get; set; }
         public bool Disposed { get; private set; }
         public void Dispose() => Disposed = true;
+    }
+
+    // Timers that fire only when Fire is called.
+    private sealed class ManualTimers : TimeProvider
+    {
+        private readonly List<Armed> _timers = [];
+
+        // The due time of the last timer made.
+        public TimeSpan? Due { get; private set; }
+
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+        {
+            lock (_timers)
+            {
+                _timers.Add(new Armed(callback, state));
+                Due = dueTime;
+            }
+            return new NoTimer();
+        }
+
+        public void Fire()
+        {
+            List<Armed> timers;
+            lock (_timers)
+            {
+                timers = [.. _timers];
+            }
+            timers.ForEach(t => t.Callback(t.State));
+        }
+
+        private sealed record Armed(TimerCallback Callback, object? State);
+
+        private sealed class NoTimer : ITimer
+        {
+            public bool Change(TimeSpan dueTime, TimeSpan period) => true;
+            public void Dispose()
+            {
+            }
+            public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+        }
     }
 
     private sealed class FakeBackgroundStart : IBackgroundStart

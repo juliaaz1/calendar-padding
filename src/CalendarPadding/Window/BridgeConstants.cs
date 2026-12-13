@@ -49,6 +49,7 @@ public static class BridgeConstants
     public const string NotFromThePage = "The request did not come from the settings page.";
     public const int NonceBytes = 32;
     public const string SignInCancelled = "Sign-in cancelled";
+    public const string SignInTimedOut = "Sign-in timed out after {0} minutes. Try again.";
     public const string SignInBusy = "Another sign-in is still open.";
     public const string SignInFailed = "Sign-in failed: {0}";
     public const string CalendarNotSaved = "Calendar '{0}' isn't in the saved settings. Save, then sign in.";

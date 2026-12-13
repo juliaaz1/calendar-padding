@@ -417,6 +417,8 @@ internal sealed class SettingsBridge(
         {
             SignInOutcome.SignedIn => new BridgeReply { Ok = true },
             SignInOutcome.Busy => Failed(BridgeConstants.SignInBusy),
+            SignInOutcome.TimedOut => Failed(string.Format(
+                CultureInfo.InvariantCulture, BridgeConstants.SignInTimedOut, BridgeConstants.SignInTimeoutMinutes)),
             _ => new BridgeReply { Ok = false, Error = BridgeConstants.SignInCancelled, Cancelled = true }
         };
     }
