@@ -158,7 +158,25 @@ internal static class SettingsFile
             ? text
             : null;
 
-    internal static long LastWriteOf(string path) => File.Exists(path) ? File.GetLastWriteTimeUtc(path).Ticks : 0;
+    // The last write of the file at path, or of the file it links to.
+    internal static long LastWriteOf(string path)
+    {
+        var target = LinkTargetOf(path);
+        return File.Exists(target) ? File.GetLastWriteTimeUtc(target).Ticks : 0;
+    }
+
+    // The file a symbolic link at path finally points to, or path when it is not a link.
+    private static string LinkTargetOf(string path)
+    {
+        try
+        {
+            return new FileInfo(path).ResolveLinkTarget(returnFinalTarget: true)?.FullName ?? path;
+        }
+        catch (IOException)
+        {
+            return path;
+        }
+    }
 
     // The values the loader uses for keys that are left out, with the computer's time zone.
     internal static SettingsDocument Defaults() => new()
@@ -200,6 +218,7 @@ internal static class SettingsFile
         return false;
     }
 
+    // Writes the file a symbolic link at path points to, so the link stays. The backup goes next to path.
     private static SettingsSaveResult Write(
         string path, SettingsDocument doc, long? expectedLastWrite, bool replaceBackup, Action<Stream, byte[]> write,
         Action<TimeSpan> waitBeforeRetry)
@@ -209,7 +228,8 @@ internal static class SettingsFile
         var changedOnDisk = false;
         try
         {
-            var saved = PrivateFiles.WriteAtomically(path, stream => write(stream, bytes), temp =>
+            var target = LinkTargetOf(path);
+            var saved = PrivateFiles.WriteAtomically(target, stream => write(stream, bytes), temp =>
             {
                 errors = Check(path, temp);
                 if (errors.Count > 0)
@@ -221,7 +241,7 @@ internal static class SettingsFile
                     changedOnDisk = true;
                     return false;
                 }
-                KeepMode(path, temp);
+                KeepMode(target, temp);
                 KeepBackup(path, replaceBackup);
                 return true;
             }, waitBeforeRetry);

@@ -496,6 +496,44 @@ public sealed class SettingsFileTests : IDisposable
         Assert.Null(SettingsFile.Open(_path).Document!.Connection);
     }
 
+    [SymbolicLinkFact]
+    public void Save_ThroughASymbolicLink_WritesTheTargetAndKeepsTheLink()
+    {
+        var real = Path.Combine(_dir, "real", "settings.yaml");
+        Directory.CreateDirectory(Path.GetDirectoryName(real)!);
+        File.WriteAllText(real, Valid);
+        File.CreateSymbolicLink(_path, real);
+        var opened = SettingsFile.Open(_path);
+        opened.Document!.PollMinutes = 5;
+
+        var result = SettingsFile.Save(_path, opened.Document, opened.LastWrite);
+
+        Assert.True(result.Saved, string.Join("; ", result.Errors));
+        Assert.Equal(real, new FileInfo(_path).LinkTarget);
+        Assert.Equal(5, SettingsLoader.Load(real).PollMinutes);
+        Assert.Equal(Valid, File.ReadAllText(BakPath));
+        Assert.Equal(File.GetLastWriteTimeUtc(real).Ticks, result.NewLastWrite);
+        Assert.Equal(result.NewLastWrite, SettingsFile.Open(_path).LastWrite);
+    }
+
+    // Skips where this user can't make symbolic links, such as Windows without Developer Mode.
+    private sealed class SymbolicLinkFactAttribute : FactAttribute
+    {
+        public SymbolicLinkFactAttribute()
+        {
+            var probe = Path.Combine(Path.GetTempPath(), "pad-link-" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                File.CreateSymbolicLink(probe, Path.GetTempPath());
+                File.Delete(probe);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                Skip = "This user can't make symbolic links.";
+            }
+        }
+    }
+
     private sealed class WindowsFactAttribute : FactAttribute
     {
         public WindowsFactAttribute()
