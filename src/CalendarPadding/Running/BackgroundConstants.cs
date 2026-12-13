@@ -50,6 +50,8 @@ public static class BackgroundConstants
     public const string PlistEnvironmentEnd = "  </dict>\n";
     public const string CarriageReturn = "\r";
     public const string CarriageReturnReference = "&#13;";
+    public const string StillRunning =
+        "Calendar padding is still running and didn't stop. Stop it, then turn on Run in the background again.";
     public const string VariableNotStorable =
         "The environment variable {0} holds characters that Run in the background can't pass on. Change its value and try again.";
     public const string PlistFormat = """

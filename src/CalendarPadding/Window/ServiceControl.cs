@@ -111,8 +111,8 @@ internal sealed class ServiceControl(
     public BackgroundState ReadBackground() => StateOf(background.Read());
 
     // Turning it on refuses, where the entry can't give the service variables, when a variable the service needs is set
-    // only for this window. Where the system starts the service with the entry, a running service is stopped first.
-    // Elsewhere the service of the copy the entry started is stopped, and this copy's is started when it isn't running.
+    // only for this window. Where the system starts the service with the entry, a running service is stopped first, and
+    // turning it on refuses when that service doesn't stop. Elsewhere the service of the copy the entry started is stopped, and this copy's is started when it isn't running.
     // Turning it off stops a service that is still running.
     public ILaunchedProcess? SetBackground(bool enabled)
     {
@@ -139,9 +139,9 @@ internal sealed class ServiceControl(
         }
         if (background.StartsAndStops)
         {
-            if (IsRunning())
+            if (IsRunning() && !TryStop())
             {
-                TryStop();
+                throw new PaddingConfigurationException(BackgroundConstants.StillRunning);
             }
         }
         else

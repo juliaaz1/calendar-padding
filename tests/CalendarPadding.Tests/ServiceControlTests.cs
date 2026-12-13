@@ -72,6 +72,7 @@ public sealed class ServiceControlTests : IDisposable
         public string? OtherFolder { get; set; }
         public bool OtherHeld { get; set; }
         public List<int> Terminated { get; } = [];
+        public bool StopFails { get; set; }
 
         public string? NameOf(int processId) => processId is ServicePid or OtherPid ? "calendar-padding" : null;
 
@@ -79,6 +80,10 @@ public sealed class ServiceControlTests : IDisposable
         {
             Terminated.Add(processId);
             log.Add("stop " + processId);
+            if (StopFails)
+            {
+                return false;
+            }
             if (processId == ServicePid)
             {
                 Held = false;
@@ -200,6 +205,20 @@ public sealed class ServiceControlTests : IDisposable
 
         Assert.Equal(["stop 4242", "enable"], _log);
         Assert.Empty(_launches);
+    }
+
+    [Fact]
+    public void SelfStartingSystem_TurnOn_ServiceFromTheWindowDoesNotStop_RefusesAndLeavesTheEntryOff()
+    {
+        _service.Held = true;
+        _service.StopFails = true;
+        var system = new SelfStartingSystem(_log);
+
+        var ex = Assert.Throws<PaddingConfigurationException>(() => Control(system).SetBackground(true));
+
+        Assert.Equal(BackgroundConstants.StillRunning, ex.Message);
+        Assert.Null(system.Entry);
+        Assert.Equal(["stop 4242"], _log);
     }
 
     [Fact]
