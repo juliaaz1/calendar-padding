@@ -249,6 +249,37 @@ public sealed class GoogleCalendarReaderTests
         Assert.Equal([TimeSpan.FromSeconds(7)], _setup.Delays);
     }
 
+    private static string ForbiddenBody(string reason) =>
+        $$$"""{"error":{"code":403,"message":"Sample text","errors":[{"domain":"usageLimits","reason":"{{{reason}}}","message":"Sample text"}],"status":"PERMISSION_DENIED"}}""";
+
+    [Theory]
+    [InlineData("rateLimitExceeded")]
+    [InlineData("userRateLimitExceeded")]
+    public async Task Read_RateLimitForbidden_IsRetried(string reason)
+    {
+        var count = 0;
+        var handler = new FakeHttpHandler((_, _) => ++count == 1
+            ? new FakeResponse(HttpStatusCode.Forbidden, ForbiddenBody(reason))
+            : FakeResponse.Ok(Fixture()));
+
+        var read = await Create(handler).ReadAsync(Window, CancellationToken.None);
+
+        Assert.Equal(3, read.Events.Count);
+        Assert.Equal(2, handler.Requests.Count);
+        Assert.Equal([TimeSpan.FromSeconds(Constants.GraphRetryDelaySeconds)], _setup.Delays);
+    }
+
+    [Fact]
+    public async Task Read_OtherForbidden_IsNotRetried()
+    {
+        var handler = new FakeHttpHandler((_, _) => new FakeResponse(HttpStatusCode.Forbidden, ForbiddenBody("forbidden")));
+
+        var ex = await Assert.ThrowsAsync<GoogleApiError>(() => Create(handler).ReadAsync(Window, CancellationToken.None));
+
+        Assert.Equal("forbidden", ex.Reason);
+        Assert.Single(handler.Requests);
+    }
+
     [Fact]
     public async Task Read_FreshToken_IsUsedWithoutARefresh()
     {

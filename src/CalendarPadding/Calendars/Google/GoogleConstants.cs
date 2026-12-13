@@ -45,6 +45,7 @@ public static class GoogleConstants
     public const string FieldsParam = "fields";
     public const string PageTokenParam = "pageToken";
     public static readonly IReadOnlyList<int> RetryStatuses = Array.AsReadOnly([429, 500, 502, 503, 504]);
+    public static readonly IReadOnlyList<string> RateLimitReasons = Array.AsReadOnly(["rateLimitExceeded", "userRateLimitExceeded"]);
     public const string TrueValue = "true";
     public const string QueryTimeFormat = "yyyy-MM-dd'T'HH:mm:ss'Z'";
     public const char QueryStart = '?';
