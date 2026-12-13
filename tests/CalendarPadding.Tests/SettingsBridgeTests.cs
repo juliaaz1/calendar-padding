@@ -1451,6 +1451,19 @@ public sealed class SettingsBridgeTests : IDisposable
     }
 
     [Fact]
+    public async Task Start_ServiceRunsWithoutItsSettings_SaysTheSettingsAreNotInUse()
+    {
+        _service.Launched = new FakeLaunched();
+        _service.Status = new RunStatus(
+            "2026-12-01T10:00:00Z", true, 0, 0, 0, null, 2, 4242, [], "Environment variable PAD_MS_CLIENT_ID is not set.", "2026-12-10T15:30:00Z");
+
+        var reply = await Send(Bridge(), """{"id":125,"type":"start"}""");
+
+        AssertError(reply, 125, "Calendar padding is running, but your saved settings are not in use. Add the Microsoft app ID under Calendars, Connection, then save.");
+        Assert.True(Flag(reply, "running"));
+    }
+
+    [Fact]
     public async Task Start_ServiceStopsAtOnce_GivesAnErrorFromACheckSinceTheStart()
     {
         _service.StartRuns = false;

@@ -584,6 +584,12 @@ internal sealed class SettingsBridge(
             return await WaitForStartAsync(child, started, ct) switch
             {
                 StartOutcome.Running => new BridgeReply { Ok = true, Running = true },
+                StartOutcome.RunningWithoutSettings => new BridgeReply
+                {
+                    Ok = false,
+                    Error = string.Format(BridgeConstants.RunningWithoutSettings, SettingsErrorSince(ReadStatusOrNull(), started)),
+                    Running = true
+                },
                 StartOutcome.Stopped => new BridgeReply { Ok = false, Error = StoppedReason(started), Running = false },
                 _ => new BridgeReply { Ok = true }
             };
@@ -609,7 +615,9 @@ internal sealed class SettingsBridge(
             }
             if (DateTime.UtcNow >= deadline)
             {
-                return running ? StartOutcome.Running : StartOutcome.StillStarting;
+                return !running ? StartOutcome.StillStarting
+                    : SettingsErrorSince(ReadStatusOrNull(), started) is not null ? StartOutcome.RunningWithoutSettings
+                    : StartOutcome.Running;
             }
             await Task.Delay(TimeSpan.FromMilliseconds(BridgeConstants.StartPollMilliseconds), ct);
         }
@@ -622,15 +630,17 @@ internal sealed class SettingsBridge(
     private static bool WrittenSince(string? time, Instant started) =>
         ParseTime(time) is { } at && at >= started - Duration.FromSeconds(BridgeConstants.StatusTimeSlackSeconds);
 
+    // The settings error in status in the window's words, when it was written at or after started. Else null.
+    private static string? SettingsErrorSince(RunStatus? status, Instant started) =>
+        status?.SettingsError is { } settingsError && WrittenSince(status.SettingsErrorUtc, started)
+            ? StatusText.ForSettingsError(settingsError)
+            : null;
+
     // Why a service that was started at started stopped: a settings error or the error of a check, either written since then.
     private string StoppedReason(Instant started)
     {
         var status = ReadStatusOrNull();
-        string? reason = null;
-        if (status?.SettingsError is { } settingsError && WrittenSince(status.SettingsErrorUtc, started))
-        {
-            reason = StatusText.ForSettingsError(settingsError);
-        }
+        var reason = SettingsErrorSince(status, started);
         if (reason is null && status is { Ok: false } && WrittenSince(status.LastCheckUtc, started))
         {
             reason = CheckErrorText(status);
@@ -641,6 +651,7 @@ internal sealed class SettingsBridge(
     private enum StartOutcome
     {
         Running,
+        RunningWithoutSettings,
         Stopped,
         StillStarting
     }
