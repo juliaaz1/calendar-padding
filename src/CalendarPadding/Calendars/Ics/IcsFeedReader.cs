@@ -30,7 +30,7 @@ public sealed class IcsFeedReader(
         var text = answer.Body!.TrimStart(LeadingBlanks);
         if (text.Length == 0)
         {
-            throw new InvalidDataException("The ICS feed returned an empty body.");
+            throw new InvalidDataException(Constants.IcsEmptyBodyMessage);
         }
         if (!text.StartsWith(Constants.IcsCalendarStart, StringComparison.OrdinalIgnoreCase))
         {

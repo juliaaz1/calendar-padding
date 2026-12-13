@@ -95,6 +95,43 @@ public sealed class CalDavReaderTests
         await Assert.ThrowsAsync<InvalidDataException>(() => Create(handler).ReadAsync(Window, CancellationToken.None));
     }
 
+    private const string NotACalendarServer = "The CalDAV server's answer is not a calendar. Check the calendar URL in settings.";
+
+    [Theory]
+    [InlineData("<html><body>login</body></html>")]
+    [InlineData("<html><body>login<br></body></html>")]
+    public async Task Read_WebPageWithMultiStatus_SaysTheAnswerIsNotACalendar(string page)
+    {
+        var handler = new FakeHttpHandler((_, _) => new FakeResponse(MultiStatus, page));
+
+        var error = await Assert.ThrowsAsync<InvalidDataException>(() => Create(handler).ReadAsync(Window, CancellationToken.None));
+
+        Assert.Equal(NotACalendarServer, ErrorText.Describe(error));
+    }
+
+    [Fact]
+    public async Task Read_AllObjectsFail_SaysSoWithoutATypeName()
+    {
+        var handler = new FakeHttpHandler((_, _) => new FakeResponse(MultiStatus, Multistatus(BrokenObject, BrokenObject)));
+
+        var error = await Assert.ThrowsAsync<InvalidDataException>(() => Create(handler).ReadAsync(Window, CancellationToken.None));
+
+        Assert.Equal("None of the 2 items in the CalDAV calendar could be read.", ErrorText.Describe(error));
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.Unauthorized, "HttpRequestException 401")]
+    [InlineData(HttpStatusCode.NotFound, "HttpRequestException 404")]
+    public async Task Read_HttpError_KeepsTheStatusInTheErrorText(HttpStatusCode status, string text)
+    {
+        var handler = new FakeHttpHandler((_, _) => new FakeResponse(status, null));
+
+        var error = await Assert.ThrowsAsync<HttpRequestException>(() => Create(handler).ReadAsync(Window, CancellationToken.None));
+
+        Assert.Equal(text, ErrorText.Describe(error));
+    }
+
+
     [Fact]
     public async Task Read_EventWithGuest_IsMeeting()
     {

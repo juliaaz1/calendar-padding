@@ -82,10 +82,6 @@ public sealed class CalDavReader(
             }
         }
 
-        if (failedObjects > 0 && mappedObjects == 0)
-        {
-            throw new InvalidDataException($"None of the {failedObjects} CalDAV objects could be read ({lastFailure}).");
-        }
         if (failedObjects > 0)
         {
             _logger.LogWarning(
@@ -93,6 +89,11 @@ public sealed class CalDavReader(
                 failedObjects,
                 Key,
                 lastFailure);
+        }
+        if (failedObjects > 0 && mappedObjects == 0)
+        {
+            throw new InvalidDataException(
+                string.Format(CultureInfo.InvariantCulture, Constants.CalDavNoObjectReadableFormat, failedObjects));
         }
         var missingObjects = MissingCalendarData(document);
         if (missingObjects > 0)
@@ -122,10 +123,18 @@ public sealed class CalDavReader(
     {
         var settings = new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null };
         using var reader = XmlReader.Create(new StringReader(body), settings);
-        var document = XDocument.Load(reader);
+        XDocument document;
+        try
+        {
+            document = XDocument.Load(reader);
+        }
+        catch (XmlException ex)
+        {
+            throw new InvalidDataException(Constants.CalDavNotACalendarMessage, ex);
+        }
         if (document.Root?.Name != Dav + Constants.DavMultistatusElement)
         {
-            throw new InvalidDataException("The CalDAV response is not a multistatus document.");
+            throw new InvalidDataException(Constants.CalDavNotACalendarMessage);
         }
         return document;
     }

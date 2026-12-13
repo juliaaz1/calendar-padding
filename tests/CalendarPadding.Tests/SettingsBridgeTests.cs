@@ -1130,7 +1130,7 @@ public sealed class SettingsBridgeTests : IDisposable
     [InlineData("HttpRequestException", "Could not reach the calendar service. It will try again at the next check.")]
     [InlineData("TaskCanceledException", "Could not reach the calendar service. It will try again at the next check.")]
     [InlineData("Reading calendar 'home' failed", "Reading calendar 'home' failed")]
-    [InlineData("ODataError 403 ErrorAccessDenied", "ODataError 403 ErrorAccessDenied")]
+    [InlineData("ODataError 403 ErrorAccessDenied", "Microsoft didn't allow access to the calendar. Check the calendar ID in settings, or sign in again under Calendars.")]
     public async Task Status_LastCheckError_InWindowWords(string error, string shown)
     {
         _service.Status = new RunStatus("2026-12-10T15:29:00Z", false, 0, 0, 0, error, 2, 4242);

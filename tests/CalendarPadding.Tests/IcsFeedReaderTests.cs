@@ -40,6 +40,30 @@ public sealed class IcsFeedReaderTests
     }
 
     [Theory]
+    [InlineData(HttpStatusCode.Unauthorized, "HttpRequestException 401")]
+    [InlineData(HttpStatusCode.NotFound, "HttpRequestException 404")]
+    [InlineData(HttpStatusCode.Gone, "HttpRequestException 410")]
+    public async Task FeedReader_HttpError_KeepsTheStatusInTheErrorText(HttpStatusCode status, string text)
+    {
+        var handler = new FakeHttpHandler((_, _) => new FakeResponse(status, null));
+
+        var error = await Assert.ThrowsAsync<HttpRequestException>(() => Create(handler).ReadAsync(Window, CancellationToken.None));
+
+        Assert.Equal(text, ErrorText.Describe(error));
+    }
+
+    [Fact]
+    public async Task FeedReader_EmptyBody_SaysTheLinkReturnedNothing()
+    {
+        var handler = new FakeHttpHandler((_, _) => FakeResponse.Ok(""));
+
+        var error = await Assert.ThrowsAsync<InvalidDataException>(() => Create(handler).ReadAsync(Window, CancellationToken.None));
+
+        Assert.Equal("The calendar link returned nothing. Check the link in settings.", ErrorText.Describe(error));
+    }
+
+
+    [Theory]
     [InlineData("")]
     [InlineData("  \r\n ")]
     public async Task FeedReader_EmptyBody_Throws(string body)
