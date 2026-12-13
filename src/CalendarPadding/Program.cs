@@ -159,10 +159,10 @@ try
             loggerFactory);
         var settingsStatus = new SettingsErrorStatus(dataDir, SystemClock.Instance, programLogger);
         var loop = new ServiceLoop(
-            s =>
+            (s, history) =>
             {
                 var skipped = new List<string>();
-                var built = BuildRunner(s, skipped);
+                var built = BuildRunner(s, skipped, history);
                 return new StatusReportingRunner(
                     built, dataDir, s.PollMinutes, SystemClock.Instance, programLogger, skipped, () => settingsStatus.Current);
             },
@@ -196,7 +196,7 @@ try
     if (command == Constants.CommandDryRun)
     {
         var dryRunResult = await runner.RunOnceAsync(true, cts.Token);
-        return dryRunResult.Skipped ? Constants.ExitFailed : Constants.ExitOk;
+        return CommandLine.RunExitCode(dryRunResult);
     }
 
     var reporter = new StatusReporter(dataDir, settings.PollMinutes, SystemClock.Instance, programLogger, needsSignIn);
@@ -211,7 +211,7 @@ try
         throw;
     }
     reporter.Report(result);
-    return result.Skipped ? Constants.ExitFailed : Constants.ExitOk;
+    return CommandLine.RunExitCode(result);
 }
 catch (OperationCanceledException) when (cts.IsCancellationRequested)
 {
@@ -272,7 +272,7 @@ void PrintErrors(SettingsException ex)
     }
 }
 
-PaddingRunner BuildRunner(PaddingSettings settings, List<string> needsSignIn)
+PaddingRunner BuildRunner(PaddingSettings settings, List<string> needsSignIn, PollHistory? history = null)
 {
     var runEnv = BuildEnvironment(settings);
     var microsoft = new MicrosoftSignIn(loggerFactory.CreateLogger<MicrosoftSignIn>(), runEnv, tokenStores);
@@ -285,5 +285,5 @@ PaddingRunner BuildRunner(PaddingSettings settings, List<string> needsSignIn)
     var work = new GraphCalendar(Constants.WorkCalendarKey, client, settings, loggerFactory.CreateLogger<GraphCalendar>());
     var extras = ExtraCalendarFactory.Create(settings, microsoft, tokenStores, extrasHttp, runEnv, loggerFactory, needsSignIn);
     return new PaddingRunner(
-        work, extras, settings, SystemClock.Instance, loggerFactory.CreateLogger<PaddingRunner>(), Console.Out);
+        work, extras, settings, SystemClock.Instance, loggerFactory.CreateLogger<PaddingRunner>(), Console.Out, needsSignIn, history);
 }

@@ -109,7 +109,7 @@ public sealed class PaddingRunnerTests
     }
 
     [Fact]
-    public async Task RunOnce_ExtraCalendarReadFails_SkipsReconcile()
+    public async Task RunOnce_ExtraCalendarReadFails_PadsTheRestAndReportsTheError()
     {
         var work = new FakeWorkCalendar();
         work.Add(Gym());
@@ -117,9 +117,62 @@ public sealed class PaddingRunnerTests
 
         var result = await Runner(work, new StringWriter(), extra).RunOnceAsync(false, CancellationToken.None);
 
-        Assert.True(result.Skipped);
-        Assert.NotNull(result.SkipReason);
-        Assert.Empty(work.Calls);
+        Assert.Equal(new RunResult(2, 0, 0, false, null), result with { CalendarErrors = null });
+        Assert.Equal([new CalendarError("personal", nameof(InvalidOperationException))], result.CalendarErrors!);
+    }
+
+    [Fact]
+    public async Task RunOnce_ExtraCalendarReadFails_KeepsItsBlocksAndDayFullBlocks()
+    {
+        var work = new FakeWorkCalendar();
+        work.Add(Meeting("m1", "2026-12-08 09:00", "2026-12-08 10:00"));
+        work.Add(Meeting("m2", "2026-12-08 15:00", "2026-12-08 16:00"));
+        var personal = new FakeExtraCalendar("personal", [Event("p1", "2026-12-08 11:00", "2026-12-08 12:00", "Dentist", "personal")]);
+        await LimitRunner(work, 2, personal).RunOnceAsync(false, CancellationToken.None);
+        var before = work.Events.Where(e => e.Tag is not null).ToList();
+        work.Add(Gym(start: "2026-12-10 18:00", end: "2026-12-10 19:00"));
+        var logger = new CapturingLogger<PaddingRunner>();
+        var failing = new PaddingRunner(
+            work, [new FakeExtraCalendar("personal", null, fails: true)], LimitSettings(), Clock, logger, new StringWriter());
+
+        var result = await failing.RunOnceAsync(false, CancellationToken.None);
+
+        Assert.Equal(5, before.Count);
+        Assert.Equal(new RunResult(2, 0, 0, false, null), result with { CalendarErrors = null });
+        Assert.Equal("personal", Assert.Single(result.CalendarErrors!).Calendar);
+        Assert.All(before, b => Assert.Contains(b, work.Events));
+        Assert.Contains(logger.Warnings, m => m.Contains("personal") && m.Contains("kept"));
+    }
+
+    [Fact]
+    public async Task RunOnce_CalendarSkippedUntilSignedIn_KeepsItsBlocks()
+    {
+        var work = new FakeWorkCalendar();
+        var personal = new FakeExtraCalendar("personal", [Event("p1", "2026-12-08 10:00", "2026-12-08 11:00", "Dentist", "personal")]);
+        await Runner(work, new StringWriter(), personal).RunOnceAsync(false, CancellationToken.None);
+        work.Add(Gym());
+        work.Calls.Clear();
+        var skipping = new PaddingRunner(
+            work, [], Settings(), Clock, NullLogger<PaddingRunner>.Instance, new StringWriter(), skippedCalendars: ["personal"]);
+
+        var result = await skipping.RunOnceAsync(false, CancellationToken.None);
+
+        Assert.Equal(new RunResult(2, 0, 0, false, null), result);
+        Assert.All(work.Calls, c => Assert.StartsWith("create", c));
+        Assert.Single(work.Events, e => e.Tag?.SourceCalendarKey == "personal");
+    }
+
+    [Fact]
+    public async Task RunOnce_CalendarRemovedFromSettings_RemovesItsBlocks()
+    {
+        var work = new FakeWorkCalendar();
+        var personal = new FakeExtraCalendar("personal", [Event("p1", "2026-12-08 10:00", "2026-12-08 11:00", "Dentist", "personal")]);
+        await Runner(work, new StringWriter(), personal).RunOnceAsync(false, CancellationToken.None);
+
+        var result = await Runner(work, new StringWriter()).RunOnceAsync(false, CancellationToken.None);
+
+        Assert.Equal(new RunResult(0, 0, 1, false, null), result);
+        Assert.DoesNotContain(work.Events, e => e.Tag?.SourceCalendarKey == "personal");
     }
 
     [Fact]
@@ -159,7 +212,7 @@ public sealed class PaddingRunnerTests
     }
 
     [Fact]
-    public async Task RunOnce_ExtraCalendarTimesOut_SkipsAndLogsCalendarKey()
+    public async Task RunOnce_ExtraCalendarTimesOut_LogsCalendarKey()
     {
         var work = new FakeWorkCalendar();
         work.Add(Gym());
@@ -168,8 +221,8 @@ public sealed class PaddingRunnerTests
 
         var result = await runner.RunOnceAsync(false, CancellationToken.None);
 
-        Assert.True(result.Skipped);
-        Assert.Empty(work.Calls);
+        Assert.False(result.Skipped);
+        Assert.Equal(2, result.Created);
         Assert.Contains(logger.Messages, m => m.Contains("personal") && m.Contains(nameof(TaskCanceledException)));
         Assert.DoesNotContain(logger.Messages, m => m.Contains("Dentist"));
     }
@@ -188,7 +241,7 @@ public sealed class PaddingRunnerTests
 
         var result = await runner.RunOnceAsync(false, CancellationToken.None);
 
-        Assert.True(result.Skipped);
+        Assert.False(result.Skipped);
         Assert.Contains(logger.Messages, m => m.Contains("personal") && m.Contains("403") && m.Contains("ErrorAccessDenied"));
         Assert.DoesNotContain(logger.Messages, m => m.Contains("Dentist"));
     }
@@ -554,7 +607,7 @@ public sealed class PaddingRunnerTests
     }
 
     [Fact]
-    public async Task RunPoll_CreatedBlocksNeverFoundAgain_StopsOnSecondRepeat()
+    public async Task RunPoll_CreatedBlocksNeverFoundAgain_StopsCreatingThemOnSecondRepeat()
     {
         var work = new FakeWorkCalendar();
         work.Add(Gym());
@@ -565,15 +618,43 @@ public sealed class PaddingRunnerTests
 
         var second = await runner.RunPollAsync(CancellationToken.None);
         work.Calls.Clear();
-        var third = await Assert.ThrowsAsync<PaddingConfigurationException>(() => runner.RunPollAsync(CancellationToken.None));
-        var fourth = await Assert.ThrowsAsync<PaddingConfigurationException>(() => runner.RunPollAsync(CancellationToken.None));
+        var third = await runner.RunPollAsync(CancellationToken.None);
+        var fourth = await runner.RunPollAsync(CancellationToken.None);
 
         Assert.Equal(new RunResult(2, 0, 0, false, null), second);
         Assert.Contains(logger.Messages, m => m.Contains("2 blocks"));
-        Assert.Equal(RepeatMessage, third.Message);
-        Assert.Equal(RepeatMessage, fourth.Message);
+        Assert.Equal(new RunResult(0, 0, 0, false, null), third);
+        Assert.Equal(new RunResult(0, 0, 0, false, null), fourth);
+        Assert.Equal(2, logger.Warnings.Count(m => m.Contains("not created again")));
         Assert.Empty(work.Calls);
         Assert.Equal(4, work.Events.Count(e => e.Tag is not null));
+    }
+
+    [Fact]
+    public async Task RunPoll_BlockDeletedTwice_IsNotCreatedAgainAndOtherBlocksStillChange()
+    {
+        var work = new FakeWorkCalendar();
+        work.Add(Gym());
+        var logger = new CapturingLogger<PaddingRunner>();
+        var runner = new PaddingRunner(work, [], Settings(), Clock, logger, new StringWriter());
+        await runner.RunPollAsync(CancellationToken.None);
+        work.Remove(work.Events.First(e => e.Tag?.Side == BlockSide.Before).Id);
+        await runner.RunPollAsync(CancellationToken.None);
+        work.Remove(work.Events.First(e => e.Tag?.Side == BlockSide.Before).Id);
+        work.Calls.Clear();
+
+        var third = await runner.RunPollAsync(CancellationToken.None);
+        work.Add(Gym("gym2", "2026-12-09 18:00", "2026-12-09 19:00"));
+        var fourth = await runner.RunPollAsync(CancellationToken.None);
+        var fifth = await runner.RunPollAsync(CancellationToken.None);
+
+        Assert.Equal(new RunResult(0, 0, 0, false, null), third);
+        Assert.Equal(new RunResult(2, 0, 0, false, null), fourth);
+        Assert.Equal(new RunResult(0, 0, 0, false, null), fifth);
+        Assert.Single(logger.Warnings, m => m.Contains("not created again"));
+        Assert.DoesNotContain(work.Events, e => e.Tag == BlockTag.For("work", "gym", BlockSide.Before));
+        Assert.Contains(work.Events, e => e.Tag == BlockTag.For("work", "gym", BlockSide.After));
+        Assert.DoesNotContain(logger.Messages, m => m.Contains("Gym"));
     }
 
     [Fact]
@@ -795,8 +876,8 @@ public sealed class PaddingRunnerTests
         await Runner(work, new StringWriter()).RunOnceAsync(false, CancellationToken.None);
         var personal = new FakeExtraCalendar(
             "personal",
-            [Event("p1", "2026-12-08 17:30", "2026-12-08 18:00", "School run", "personal"),
-             Event("p2", "2026-12-09 19:00", "2026-12-09 19:30", "School run", "personal")]);
+            [Event("p1", "2026-12-08 17:30", "2026-12-08 18:00", "Travel", "personal"),
+             Event("p2", "2026-12-09 19:00", "2026-12-09 19:30", "Travel", "personal")]);
         var blocks = work.Events.Where(e => e.Tag is not null).ToList();
         work.Calls.Clear();
 
@@ -805,6 +886,29 @@ public sealed class PaddingRunnerTests
         Assert.Equal(new RunResult(0, 0, 0, false, null), result);
         Assert.Empty(work.Calls);
         Assert.Equal(blocks, work.Events.Where(e => e.Tag is not null));
+    }
+
+    [Fact]
+    public async Task RunOnce_PersonalEventsAtTheTimesOfBeforeBlocks_AreMirroredWithoutStopping()
+    {
+        var work = new FakeWorkCalendar();
+        work.Add(Gym("gym1", "2026-12-08 18:00", "2026-12-08 19:00"));
+        work.Add(Gym("gym2", "2026-12-09 18:00", "2026-12-09 19:00"));
+        work.Add(Gym("gym3", "2026-12-10 18:00", "2026-12-10 19:00"));
+        await BeforeOnlyRunner(work).RunOnceAsync(false, CancellationToken.None);
+        var commute = new FakeExtraCalendar(
+            "personal",
+            [Event("c1", "2026-12-08 17:30", "2026-12-08 18:00", "Commute", "personal"),
+             Event("c2", "2026-12-09 17:30", "2026-12-09 18:00", "Commute", "personal"),
+             Event("c3", "2026-12-10 17:30", "2026-12-10 18:00", "Commute", "personal")]);
+        var runner = BeforeOnlyRunner(work, commute);
+
+        var first = await runner.RunOnceAsync(false, CancellationToken.None);
+        var second = await runner.RunOnceAsync(false, CancellationToken.None);
+
+        Assert.False(first.Skipped);
+        Assert.Equal(new RunResult(0, 0, 0, false, null), second);
+        Assert.Equal(3, work.Events.Count(e => e.Tag?.Side == BlockSide.Mirror));
     }
 
     [Fact]
@@ -966,6 +1070,50 @@ public sealed class PaddingRunnerTests
             blocks.Select(b => b.Start));
         Assert.All(blocks, b => Assert.Equal("Fully booked", b.Title));
         Assert.Empty(DayFullBlocks(work));
+    }
+
+    [Fact]
+    public async Task RunPoll_DayFullBlocksRemovedThenNeededAgain_AreCreatedWithoutStopping()
+    {
+        var work = new FakeWorkCalendar();
+        work.Add(Meeting("m1", "2026-12-08 09:00", "2026-12-08 10:00"));
+        work.Add(Meeting("m2", "2026-12-08 13:00", "2026-12-08 14:00"));
+        var runner = LimitRunner(work);
+
+        var first = await runner.RunPollAsync(CancellationToken.None);
+        var second = await runner.RunPollAsync(CancellationToken.None);
+        work.Remove("m2");
+        var removed = await runner.RunPollAsync(CancellationToken.None);
+        work.Add(Meeting("m2", "2026-12-08 13:00", "2026-12-08 14:00"));
+        var again = await runner.RunPollAsync(CancellationToken.None);
+
+        Assert.Equal(new RunResult(3, 0, 0, false, null), first);
+        Assert.Equal(new RunResult(0, 0, 0, false, null), second);
+        Assert.Equal(new RunResult(0, 0, 3, false, null), removed);
+        Assert.Equal(new RunResult(3, 0, 0, false, null), again);
+        Assert.Equal(3, DayFullBlocks(work).Count);
+    }
+
+    [Fact]
+    public async Task RunPoll_MirrorsRemovedAfterAnEmptyReadThenNeededAgain_AreCreatedWithoutStopping()
+    {
+        var work = new FakeWorkCalendar();
+        var events = Weekly("personal", "p", "Dentist", 3);
+        var personal = new FakeExtraCalendar("personal", events);
+        var runner = Runner(work, new StringWriter(), personal);
+
+        var first = await runner.RunPollAsync(CancellationToken.None);
+        var second = await runner.RunPollAsync(CancellationToken.None);
+        var saved = events.ToList();
+        events.Clear();
+        var removed = await runner.RunPollAsync(CancellationToken.None);
+        events.AddRange(saved);
+        var again = await runner.RunPollAsync(CancellationToken.None);
+
+        Assert.Equal(new RunResult(3, 0, 0, false, null), first);
+        Assert.Equal(new RunResult(0, 0, 0, false, null), second);
+        Assert.Equal(new RunResult(0, 0, 3, false, null), removed);
+        Assert.Equal(new RunResult(3, 0, 0, false, null), again);
     }
 
     [Fact]
@@ -1224,6 +1372,24 @@ public sealed class PaddingRunnerTests
     }
 
     [Fact]
+    public async Task RunOnce_KeepFreePlacedWhileItsWindowIsUnderway_StartsOnAWholeMinute()
+    {
+        var work = new FakeWorkCalendar();
+        var clock = new FakeClock(Local("2026-12-07 12:10") + Duration.FromMilliseconds(23_400));
+        var runner = KeepFreeRunnerAt(clock, NullLogger<PaddingRunner>.Instance, work, LunchRule());
+
+        var first = await runner.RunOnceAsync(false, CancellationToken.None);
+        clock.AdvanceSeconds(20);
+        var second = await runner.RunOnceAsync(false, CancellationToken.None);
+
+        var today = KeepFreeBlocks(work).First();
+        Assert.Equal(Local("2026-12-07 12:11"), today.Start);
+        Assert.Equal(Local("2026-12-07 13:11"), today.End);
+        Assert.Equal(3, first.Created);
+        Assert.Equal(new RunResult(0, 0, 0, false, null), second);
+    }
+
+    [Fact]
     public async Task RunOnce_MeetingAddedToNoMeetingDay_ChangesOnlyTheBlocksOfThatGap()
     {
         var work = new FakeWorkCalendar();
@@ -1273,7 +1439,7 @@ public sealed class PaddingRunnerTests
         };
 
     private static CalendarEvent Block(string id, string start, string end, string sourceId, BlockSide side = BlockSide.Before, string calendar = "work") =>
-        Event(id, start, end, side == BlockSide.Mirror ? "Busy" : "Travel", tag: BlockTag.For(calendar, sourceId, side));
+        Event(id, start, end, side == BlockSide.Mirror ? "Busy" : "Travel", tag: BlockTag.For(calendar, sourceId, side)) with { OwnerId = id };
 
     private static PaddingRunner BeforeOnlyRunner(FakeWorkCalendar work, params ICalendarReader[] extras) =>
         new(work, extras, BeforeOnly(), Clock, NullLogger<PaddingRunner>.Instance, new StringWriter());
@@ -1447,13 +1613,28 @@ public sealed class PaddingRunnerTests
 
         var result = await Runner(work, new StringWriter(), expired, feed).RunOnceAsync(false, CancellationToken.None);
 
-        Assert.True(result.Skipped);
-        Assert.Equal("Reading calendar 'home' failed", result.SkipReason);
+        Assert.False(result.Skipped);
+        Assert.Null(result.SkipReason);
         Assert.Equal(
             [
                 new CalendarError("home", "The sign-in for 'home' has expired. Run: sign-in home", "expired"),
                 new CalendarError("feed", nameof(HttpRequestException))
             ],
+            result.CalendarErrors!);
+    }
+
+    [Fact]
+    public async Task RunOnce_WorkAndExtraReadsFail_SkipsAndKeepsEachReason()
+    {
+        var work = new FakeWorkCalendar { ReadFails = true };
+        var feed = new ThrowingCalendar("feed", new HttpRequestException("secret title Dentist"));
+
+        var result = await Runner(work, new StringWriter(), feed).RunOnceAsync(false, CancellationToken.None);
+
+        Assert.True(result.Skipped);
+        Assert.Equal("Reading calendar 'work' failed", result.SkipReason);
+        Assert.Equal(
+            [new CalendarError("work", nameof(HttpRequestException)), new CalendarError("feed", nameof(HttpRequestException))],
             result.CalendarErrors!);
     }
 
@@ -1583,5 +1764,306 @@ public sealed class PaddingRunnerTests
         var result = await runner.RunOnceAsync(false, CancellationToken.None);
 
         Assert.Equal(new RunResult(Constants.TagLookupLimit + 1, 0, 0, false, null), result);
+    }
+
+    private static ODataError GraphError(System.Net.HttpStatusCode status) =>
+        new() { ResponseStatusCode = (int)status, Error = new MainError { Code = "ErrorInvalidRequest", Message = "secret Dentist" } };
+
+    private sealed record Polled(FakeWorkCalendar Work, PaddingRunner Runner);
+
+    private static async Task<Polled> TwoGymsMovedAndOneAdded(CapturingLogger<PaddingRunner> logger)
+    {
+        var work = new FakeWorkCalendar();
+        work.Add(Gym("gym1"));
+        work.Add(Gym("gym2", "2026-12-09 18:00", "2026-12-09 19:00"));
+        var runner = new PaddingRunner(work, [], BeforeOnly(), Clock, logger, new StringWriter());
+        await runner.RunPollAsync(CancellationToken.None);
+        work.Replace(Gym("gym1", "2026-12-10 18:00", "2026-12-10 19:00"));
+        work.Replace(Gym("gym2", "2026-12-11 18:00", "2026-12-11 19:00"));
+        work.Add(Gym("gym3", "2026-12-12 18:00", "2026-12-12 19:00"));
+        work.Calls.Clear();
+        return new Polled(work, runner);
+    }
+
+    [Theory]
+    [InlineData(System.Net.HttpStatusCode.BadRequest)]
+    [InlineData(System.Net.HttpStatusCode.Forbidden)]
+    public async Task RunPoll_GraphRejectsOneUpdate_SkipsItWritesTheRestAndLogsOnce(System.Net.HttpStatusCode status)
+    {
+        var logger = new CapturingLogger<PaddingRunner>();
+        var (work, runner) = await TwoGymsMovedAndOneAdded(logger);
+        work.FailWrite = call => call == "update block1" ? GraphError(status) : null;
+
+        var first = await runner.RunPollAsync(CancellationToken.None);
+        var second = await runner.RunPollAsync(CancellationToken.None);
+
+        Assert.Equal(new RunResult(1, 1, 0, false, null), first);
+        Assert.Equal(new RunResult(0, 0, 0, false, null), second);
+        Assert.Equal(["update block1", "update block2", "create block3", "update block1"], work.Calls);
+        var warning = Assert.Single(logger.Warnings, m => m.Contains("rejected"));
+        Assert.Contains($"ODataError {(int)status} ErrorInvalidRequest", warning);
+        Assert.DoesNotContain(logger.Messages, m => m.Contains("Dentist"));
+    }
+
+    [Fact]
+    public async Task RunOnce_GraphRejectsADeleteAndACreate_SkipsThemAndWritesTheRest()
+    {
+        var work = new FakeWorkCalendar();
+        work.Add(Gym("gym1"));
+        work.Add(Gym("gym2", "2026-12-09 18:00", "2026-12-09 19:00"));
+        var runner = BeforeOnlyRunner(work);
+        await runner.RunOnceAsync(false, CancellationToken.None);
+        work.Remove("gym1");
+        work.Remove("gym2");
+        work.Add(Gym("gym3", "2026-12-12 18:00", "2026-12-12 19:00"));
+        work.Add(Gym("gym4", "2026-12-13 18:00", "2026-12-13 19:00"));
+        work.FailWrite = call => call switch
+        {
+            "delete block1" => GraphError(System.Net.HttpStatusCode.Forbidden),
+            "create block3" => GraphError(System.Net.HttpStatusCode.BadRequest),
+            _ => null
+        };
+        work.Calls.Clear();
+
+        var result = await runner.RunOnceAsync(false, CancellationToken.None);
+
+        Assert.Equal(new RunResult(1, 0, 1, false, null), result);
+        Assert.Equal(["delete block1", "delete block2", "create block3", "create block4"], work.Calls);
+        Assert.Contains(work.Events, e => e.Id == "block1");
+    }
+
+    public static TheoryData<Exception> StopTheRun => new()
+    {
+        GraphError(System.Net.HttpStatusCode.Unauthorized),
+        GraphError(System.Net.HttpStatusCode.TooManyRequests),
+        GraphError(System.Net.HttpStatusCode.ServiceUnavailable),
+        GraphError(System.Net.HttpStatusCode.InternalServerError),
+        new HttpRequestException("secret"),
+        new TaskCanceledException("secret")
+    };
+
+    [Fact]
+    public async Task RunOnce_GraphRejectsDeletingARetitledBlock_LogsTheBlockKindAndNotItsTitle()
+    {
+        var logger = new CapturingLogger<PaddingRunner>();
+        var work = new FakeWorkCalendar();
+        work.Add(Gym("gym1"));
+        var runner = new PaddingRunner(work, [], BeforeOnly(), Clock, logger, new StringWriter());
+        await runner.RunOnceAsync(false, CancellationToken.None);
+        work.Replace(work.Events.First(e => e.Id == "block1") with { Title = "Call with Dr Lee" });
+        work.Remove("gym1");
+        work.FailWrite = call => call == "delete block1" ? GraphError(System.Net.HttpStatusCode.Forbidden) : null;
+
+        await runner.RunOnceAsync(false, CancellationToken.None);
+
+        var warning = Assert.Single(logger.Warnings, m => m.Contains("rejected"));
+        Assert.Contains(nameof(BlockSide.Before), warning);
+        Assert.DoesNotContain(logger.Messages, m => m.Contains("Dr Lee"));
+    }
+
+    [Fact]
+    public async Task RunPoll_CreateFailsInThePollThatRemovedEveryBlock_NextPollCreatesWithoutStopping()
+    {
+        var work = new FakeWorkCalendar();
+        work.Add(Gym("gym1", "2026-12-08 18:00", "2026-12-08 19:00"));
+        work.Add(Gym("gym2", "2026-12-09 18:00", "2026-12-09 19:00"));
+        work.Add(Gym("gym3", "2026-12-10 18:00", "2026-12-10 19:00"));
+        var runner = new PaddingRunner(work, [], BeforeOnly(), Clock, NullLogger<PaddingRunner>.Instance, new StringWriter());
+        await runner.RunPollAsync(CancellationToken.None);
+        work.Remove("gym1");
+        work.Remove("gym2");
+        work.Remove("gym3");
+        work.Add(Gym("gym4", "2026-12-11 18:00", "2026-12-11 19:00"));
+        work.Add(Gym("gym5", "2026-12-12 18:00", "2026-12-12 19:00"));
+        work.Add(Gym("gym6", "2026-12-13 18:00", "2026-12-13 19:00"));
+        work.FailWrite = call => call.StartsWith("create", StringComparison.Ordinal) ? new HttpRequestException("secret") : null;
+        await Assert.ThrowsAsync<HttpRequestException>(() => runner.RunPollAsync(CancellationToken.None));
+        work.FailWrite = null;
+
+        var result = await runner.RunPollAsync(CancellationToken.None);
+
+        Assert.Equal(new RunResult(3, 0, 0, false, null), result);
+        Assert.Equal(3, work.Events.Count(e => e.Tag is not null));
+    }
+
+    [Fact]
+    public async Task RunPoll_DeleteFailsInThePollThatRemovedTheOtherBlocks_NextPollCreatesWithoutStopping()
+    {
+        var work = new FakeWorkCalendar();
+        work.Add(Gym("gym1", "2026-12-08 18:00", "2026-12-08 19:00"));
+        work.Add(Gym("gym2", "2026-12-09 18:00", "2026-12-09 19:00"));
+        work.Add(Gym("gym3", "2026-12-10 18:00", "2026-12-10 19:00"));
+        work.Add(Gym("gym4", "2026-12-11 18:00", "2026-12-11 19:00"));
+        var runner = new PaddingRunner(work, [], BeforeOnly(), Clock, NullLogger<PaddingRunner>.Instance, new StringWriter());
+        await runner.RunPollAsync(CancellationToken.None);
+        foreach (var id in new[] { "gym1", "gym2", "gym3", "gym4" })
+        {
+            work.Remove(id);
+        }
+        work.FailWrite = call => call == "delete block4" ? new HttpRequestException("secret") : null;
+        await Assert.ThrowsAsync<HttpRequestException>(() => runner.RunPollAsync(CancellationToken.None));
+        work.FailWrite = null;
+        work.Remove("block4");
+        work.Add(Gym("gym5", "2026-12-12 18:00", "2026-12-12 19:00"));
+        work.Add(Gym("gym6", "2026-12-13 18:00", "2026-12-13 19:00"));
+        work.Add(Gym("gym7", "2026-12-14 18:00", "2026-12-14 19:00"));
+
+        var result = await runner.RunPollAsync(CancellationToken.None);
+
+        Assert.Equal(new RunResult(3, 0, 0, false, null), result);
+    }
+
+    [Theory]
+    [MemberData(nameof(StopTheRun))]
+    public async Task RunPoll_UpdateFailsForAnotherReason_StopsTheRun(Exception error)
+    {
+        var logger = new CapturingLogger<PaddingRunner>();
+        var (work, runner) = await TwoGymsMovedAndOneAdded(logger);
+        work.FailWrite = call => call == "update block1" ? error : null;
+
+        await Assert.ThrowsAnyAsync<Exception>(() => runner.RunPollAsync(CancellationToken.None));
+
+        Assert.Equal(["update block1"], work.Calls);
+    }
+
+    [Fact]
+    public async Task RunOnce_CreateForbidden_StopsTheRun()
+    {
+        var work = new FakeWorkCalendar();
+        work.Add(Gym());
+        work.FailWrite = call => call.StartsWith("create", StringComparison.Ordinal) ? GraphError(System.Net.HttpStatusCode.Forbidden) : null;
+
+        await Assert.ThrowsAsync<ODataError>(() => BeforeOnlyRunner(work).RunOnceAsync(false, CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task RunOnce_BlockTurnedIntoAMeeting_IsNeverWritten()
+    {
+        var work = new FakeWorkCalendar();
+        work.Add(Block("meeting", "2026-12-08 17:30", "2026-12-08 18:00", "gym") with { IsMeeting = true });
+        work.Add(Gym(start: "2026-12-09 18:00", end: "2026-12-09 19:00"));
+        var runner = BeforeOnlyRunner(work);
+
+        var moved = await runner.RunOnceAsync(false, CancellationToken.None);
+        work.Remove("gym");
+        var gone = await runner.RunOnceAsync(false, CancellationToken.None);
+
+        Assert.Equal(new RunResult(1, 0, 0, false, null), moved);
+        Assert.Equal(new RunResult(0, 0, 1, false, null), gone);
+        Assert.Equal(["create block1", "delete block1"], work.Calls);
+        Assert.Contains(work.Events, e => e.Id == "meeting" && e.Start == Local("2026-12-08 17:30"));
+    }
+
+    [Fact]
+    public async Task RunOnce_RetitledCopyOfABlock_IsLeftAlone()
+    {
+        var work = new FakeWorkCalendar();
+        work.Add(Gym());
+        work.Add(Block("b-block", "2026-12-08 17:30", "2026-12-08 18:00", "gym"));
+        work.Add(Block("a-copy", "2026-12-10 15:00", "2026-12-10 15:30", "gym") with { Title = "Dentist", OwnerId = "b-block" });
+        var runner = BeforeOnlyRunner(work);
+
+        var result = await runner.RunOnceAsync(false, CancellationToken.None);
+        work.Remove("gym");
+        var gone = await runner.RunOnceAsync(false, CancellationToken.None);
+
+        Assert.Equal(new RunResult(0, 0, 0, false, null), result);
+        Assert.Equal(new RunResult(0, 0, 1, false, null), gone);
+        Assert.Equal(["delete b-block"], work.Calls);
+        Assert.Contains(work.Events, e => e.Id == "a-copy" && e.Title == "Dentist" && e.Start == Local("2026-12-10 15:00"));
+    }
+
+    [Fact]
+    public async Task RunOnce_CopyOfABlockFarOutOfScope_IsNotMovedInsteadOfCreating()
+    {
+        var work = new FakeWorkCalendar();
+        work.Add(Gym());
+        work.Add(Block("copy", "2026-08-03 15:00", "2026-08-03 15:30", "gym") with { Title = "Dentist", OwnerId = "deleted-block" });
+
+        var result = await BeforeOnlyRunner(work).RunOnceAsync(false, CancellationToken.None);
+
+        Assert.Equal(new RunResult(1, 0, 0, false, null), result);
+        Assert.Equal(["create block1"], work.Calls);
+        Assert.Contains(work.Events, e => e.Id == "copy" && e.Start == Local("2026-08-03 15:00"));
+    }
+
+    [Fact]
+    public async Task RemoveAll_LeavesTaggedMeetingsAndCopies()
+    {
+        var work = new FakeWorkCalendar();
+        work.Add(Gym());
+        var runner = BeforeOnlyRunner(work);
+        await runner.RunOnceAsync(false, CancellationToken.None);
+        work.Add(Block("meeting", "2026-12-09 17:30", "2026-12-09 18:00", "gym2") with { IsMeeting = true });
+        work.Add(Block("copy", "2026-12-10 15:00", "2026-12-10 15:30", "gym") with { Title = "Dentist", OwnerId = "block1" });
+        work.Calls.Clear();
+
+        var dryRun = await runner.RemoveAllAsync(true, CancellationToken.None);
+        var result = await runner.RemoveAllAsync(false, CancellationToken.None);
+
+        Assert.Equal(1, dryRun.Deleted);
+        Assert.Equal(1, result.Deleted);
+        Assert.Equal(["delete block1"], work.Calls);
+        Assert.Equal(["copy", "gym", "meeting"], work.Events.Select(e => e.Id).Order());
+    }
+
+    [Fact]
+    public async Task RunOnce_BlockWithoutOwnerStamp_IsKeptAndStampedOnce()
+    {
+        var work = new FakeWorkCalendar();
+        work.Add(Gym());
+        work.Add(Block("old", "2026-12-08 17:30", "2026-12-08 18:00", "gym") with
+        {
+            OwnerId = null, Categories = [Constants.DefaultBlockCategory]
+        });
+        var runner = BeforeOnlyRunner(work);
+
+        var dryRun = await runner.RunOnceAsync(true, CancellationToken.None);
+        var result = await runner.RunOnceAsync(false, CancellationToken.None);
+        var again = await runner.RunOnceAsync(false, CancellationToken.None);
+
+        Assert.Equal(new RunResult(0, 0, 0, false, null), dryRun);
+        Assert.Equal(new RunResult(0, 0, 0, false, null), result);
+        Assert.Equal(new RunResult(0, 0, 0, false, null), again);
+        Assert.Equal(["mark old"], work.Calls);
+        Assert.Equal("old", work.Events.Single(e => e.Tag is not null).OwnerId);
+    }
+
+    [Theory]
+    [InlineData("Dentist", Constants.DefaultBlockCategory)]
+    [InlineData("Travel", "Personal")]
+    public async Task RunOnce_TaggedEventWithoutOwnerStampThatDoesNotLookLikeABlock_IsLeftAlone(string title, string category)
+    {
+        var work = new FakeWorkCalendar();
+        work.Add(Gym());
+        work.Add(Block("copy", "2026-12-10 15:00", "2026-12-10 15:30", "gym") with
+        {
+            OwnerId = null, Title = title, Categories = [category]
+        });
+
+        var result = await BeforeOnlyRunner(work).RunOnceAsync(false, CancellationToken.None);
+
+        Assert.Equal(["create block1"], work.Calls);
+        Assert.Equal(1, result.Created);
+        Assert.Contains(work.Events, e => e.Id == "copy" && e.Title == title);
+    }
+
+    [Fact]
+    public async Task RunPoll_CreateWhoseOwnerStampFailed_IsStampedNotCreatedAgain()
+    {
+        var work = new FakeWorkCalendar { StampFails = true };
+        work.Add(Gym());
+        var runner = BeforeOnlyRunner(work);
+
+        var first = await runner.RunPollAsync(CancellationToken.None);
+        work.StampFails = false;
+        var second = await runner.RunPollAsync(CancellationToken.None);
+        var third = await runner.RunPollAsync(CancellationToken.None);
+
+        Assert.Equal(new RunResult(1, 0, 0, false, null), first);
+        Assert.Equal(new RunResult(0, 0, 0, false, null), second);
+        Assert.Equal(new RunResult(0, 0, 0, false, null), third);
+        Assert.Equal(["create block1", "mark block1"], work.Calls);
+        Assert.Single(work.Events, e => e.Tag is not null);
     }
 }

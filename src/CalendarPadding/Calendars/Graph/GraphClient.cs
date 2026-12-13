@@ -41,22 +41,21 @@ public sealed class GraphClient(HttpClient http)
         where T : class
     {
         using var request = NewRequest(HttpMethod.Get, url);
-        foreach (var preference in preferences)
-        {
-            request.Headers.Add(Constants.GraphPreferHeader, preference);
-        }
+        AddPreferences(request, preferences);
         using var response = await http.SendAsync(request, ct);
         await ThrowIfFailedAsync(response, ct);
         return ReadJson(await response.Content.ReadAsByteArrayAsync(ct), type);
     }
 
     // Returns the event Graph sends back.
-    public Task<Event?> PostAsync<T>(string url, T body, JsonTypeInfo<T> type, CancellationToken ct) =>
-        SendJsonAsync(HttpMethod.Post, url, body, type, ct);
+    public Task<Event?> PostAsync<T>(
+        string url, T body, JsonTypeInfo<T> type, IReadOnlyList<string> preferences, CancellationToken ct) =>
+        SendJsonAsync(HttpMethod.Post, url, body, type, preferences, ct);
 
     // Returns the event Graph sends back.
-    public Task<Event?> PatchAsync<T>(string url, T body, JsonTypeInfo<T> type, CancellationToken ct) =>
-        SendJsonAsync(HttpMethod.Patch, url, body, type, ct);
+    public Task<Event?> PatchAsync<T>(
+        string url, T body, JsonTypeInfo<T> type, IReadOnlyList<string> preferences, CancellationToken ct) =>
+        SendJsonAsync(HttpMethod.Patch, url, body, type, preferences, ct);
 
     public async Task DeleteAsync(string url, CancellationToken ct)
     {
@@ -65,9 +64,11 @@ public sealed class GraphClient(HttpClient http)
         await ThrowIfFailedAsync(response, ct);
     }
 
-    private async Task<Event?> SendJsonAsync<T>(HttpMethod method, string url, T body, JsonTypeInfo<T> type, CancellationToken ct)
+    private async Task<Event?> SendJsonAsync<T>(
+        HttpMethod method, string url, T body, JsonTypeInfo<T> type, IReadOnlyList<string> preferences, CancellationToken ct)
     {
         using var request = NewRequest(method, url);
+        AddPreferences(request, preferences);
         request.Content = new ByteArrayContent(JsonSerializer.SerializeToUtf8Bytes(body, type));
         request.Content.Headers.ContentType = new MediaTypeHeaderValue(Constants.GraphJsonContentType);
         using var response = await http.SendAsync(request, ct);
@@ -90,6 +91,14 @@ public sealed class GraphClient(HttpClient http)
             return null;
         }
         return JsonSerializer.Deserialize(bytes, type);
+    }
+
+    private static void AddPreferences(HttpRequestMessage request, IReadOnlyList<string> preferences)
+    {
+        foreach (var preference in preferences)
+        {
+            request.Headers.Add(Constants.GraphPreferHeader, preference);
+        }
     }
 
     private static HttpRequestMessage NewRequest(HttpMethod method, string url)

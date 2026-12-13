@@ -106,6 +106,12 @@ public sealed class BlockChangeBody
     public string? Subject { get; set; }
 }
 
+// The PATCH body that stamps a block with its owner.
+public sealed class OwnerStampBody
+{
+    public List<SingleValueLegacyExtendedProperty>? SingleValueExtendedProperties { get; set; }
+}
+
 public sealed class ODataErrorBody
 {
     [JsonConverter(typeof(LenientObjectConverter<MainError>))]

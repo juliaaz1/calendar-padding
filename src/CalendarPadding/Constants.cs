@@ -117,7 +117,12 @@ public static class Constants
 
     public const string BlockPropertyId = "String {870f3d85-0131-4c7e-b771-007c768861ae} Name CalendarPaddingBlock";
     public const string GraphSelect = "id,subject,start,end,isAllDay,showAs,categories,location,isCancelled,isOrganizer,attendees";
-    public const string GraphExpandBlockProperty = "singleValueExtendedProperties($filter=id eq '" + BlockPropertyId + "')";
+    public const string OwnerPropertyId = "String {870f3d85-0131-4c7e-b771-007c768861ae} Name CalendarPaddingOwner";
+    public const string GraphExpandBlockProperty =
+        "singleValueExtendedProperties($filter=id eq '" + BlockPropertyId + "' or id eq '" + OwnerPropertyId + "')";
+    public const string OwnerStampFailedLog =
+        "Block {Subject} at {Start} was created but not marked as this app's own. The next run marks it: {Reason}";
+    public const string OwnerStampNoId = "the reply had no event ID";
     public const string GraphPreferHeader = "Prefer";
     public const string GraphPreferUtc = "outlook.timezone=\"UTC\"";
     public const string GraphPreferImmutableId = "IdType=\"ImmutableId\"";
@@ -255,6 +260,14 @@ public static class Constants
     public const string GraphBlockTagFilterFormat = "singleValueExtendedProperties/Any(ep: ep/id eq '{0}' and ep/value eq '{1}')";
     public const string ODataQuote = "'";
     public const string ODataEscapedQuote = "''";
+    public const string WriteCreate = "create";
+    public const string WriteUpdate = "update";
+    public const string WriteDelete = "delete";
+    public const string WriteMark = "mark";
+    public const string BlockWriteRejectedLog =
+        "Microsoft Graph rejected the {Action} of a {Side} block at {Start}, so it is skipped and tried again at each check: {Reason}";
+    public const string BlockNotCreatedAgainLog =
+        "Block {Subject} at {Start} was removed twice after it was created, so it is not created again until the service restarts";
     public const string BlocksMovedMessage = "Moving {Count} blocks found on other dates instead of creating them";
     public const int TagLookupLimit = 10;
     public const string BlockLookupFailedMessage = "Looking up blocks on other dates failed, so new blocks are created without moving old ones: {Reason}";
@@ -265,7 +278,7 @@ public static class Constants
     public const string LogOnceOtherFailure = "other";
     public const string CalendarIncludeFailedMessage = "Could not include calendar {Calendar} yet: {Reason}";
     public const string CalendarNotSignedInMessage =
-        "Calendar {Calendar} is skipped until it is signed in. Run: {Command}. Blocks made from it are removed while it is skipped.";
+        "Calendar {Calendar} is skipped until it is signed in. Run: {Command}. Blocks made from it are kept while it is skipped.";
     public const string SettingsNotReloadedError = "Settings not reloaded, keeping the old settings: {Error}";
     public const string SettingsNotReloadedReason = "Settings not reloaded, keeping the old settings: {Reason}";
     public const string RunFailedMessage = "Run failed: {Reason}";

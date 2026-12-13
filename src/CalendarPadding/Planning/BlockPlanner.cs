@@ -91,7 +91,19 @@ public static class BlockPlanner
         e.Tag is null
         && !e.IsMeeting
         && IsBlockSubject(e.Title, settings)
-        && e.Categories.Any(c => c.Equals(settings.BlockCategory, StringComparison.OrdinalIgnoreCase));
+        && HasBlockCategory(e, settings);
+
+    // True for a tagged event that is not a meeting and whose owner is its own ID, or that has no owner, a block subject and
+    // the block category.
+    internal static bool IsOwnBlock(CalendarEvent e, PaddingSettings settings) =>
+        e.Tag is not null
+        && !e.IsMeeting
+        && (e.OwnerId is null
+            ? IsBlockSubject(e.Title, settings) && HasBlockCategory(e, settings)
+            : string.Equals(e.OwnerId, e.Id, StringComparison.Ordinal));
+
+    private static bool HasBlockCategory(CalendarEvent e, PaddingSettings settings) =>
+        e.Categories.Any(c => c.Equals(settings.BlockCategory, StringComparison.OrdinalIgnoreCase));
 
     internal static bool IsBlockSubject(string? title, PaddingSettings settings) =>
         title is not null

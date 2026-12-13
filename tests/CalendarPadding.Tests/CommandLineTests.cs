@@ -1,8 +1,23 @@
+using CalendarPadding.Running;
+
 namespace CalendarPadding.Tests;
 
 public sealed class CommandLineTests
 {
     private static string[] Args(string line) => line.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+
+    public static TheoryData<RunResult, int> RunExits => new()
+    {
+        { new RunResult(1, 0, 0, false, null), Constants.ExitOk },
+        { new RunResult(0, 0, 0, true, "work failed"), Constants.ExitFailed },
+        { new RunResult(1, 0, 0, false, null, [new CalendarError("personal", "HttpRequestException")]), Constants.ExitFailed },
+        { new RunResult(1, 0, 0, false, null, []), Constants.ExitOk }
+    };
+
+    [Theory]
+    [MemberData(nameof(RunExits))]
+    public void RunExitCode_IsFailedWhenTheRunWasSkippedOrACalendarCouldNotBeRead(RunResult result, int exitCode) =>
+        Assert.Equal(exitCode, CommandLine.RunExitCode(result));
 
     [Theory]
     [InlineData("")]

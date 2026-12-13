@@ -10,6 +10,7 @@ public sealed class GraphClientTests
     private const string EmptyPage = """{ "value": [] }""";
     private const string Unavailable = """{ "error": { "code": "ServiceUnavailable", "message": "Try later." } }""";
     private static readonly string[] ReadPreferences = ["outlook.timezone=\"UTC\"", "IdType=\"ImmutableId\""];
+    private static readonly string[] WritePreferences = ["IdType=\"ImmutableId\""];
 
     private sealed class FixedTime(DateTimeOffset now) : TimeProvider
     {
@@ -50,9 +51,9 @@ public sealed class GraphClientTests
     private static Task Write(GraphClient client, string method) => method switch
     {
         "POST" => client.PostAsync(
-            "me/events", new NewBlockBody { Subject = "Travel" }, GraphJsonContext.Default.NewBlockBody, CancellationToken.None),
+            "me/events", new NewBlockBody { Subject = "Travel" }, GraphJsonContext.Default.NewBlockBody, WritePreferences, CancellationToken.None),
         "PATCH" => client.PatchAsync(
-            "me/events/blk-1", new BlockChangeBody { Subject = "Travel" }, GraphJsonContext.Default.BlockChangeBody, CancellationToken.None),
+            "me/events/blk-1", new BlockChangeBody { Subject = "Travel" }, GraphJsonContext.Default.BlockChangeBody, WritePreferences, CancellationToken.None),
         _ => client.DeleteAsync("me/events/blk-1", CancellationToken.None)
     };
 

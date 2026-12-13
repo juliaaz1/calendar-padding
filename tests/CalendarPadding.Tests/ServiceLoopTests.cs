@@ -51,8 +51,14 @@ public sealed class ServiceLoopTests : IDisposable
         new("work", "gym", Local("2026-12-08 18:00"), Local("2026-12-08 19:00"), false, ShowAs.Busy, "Gym", [], null, null);
 
     private static ServiceLoop Loop(
-        FakeWorkCalendar work, string path, ILogger logger, Func<TimeSpan, CancellationToken, Task> delay) =>
-        new(s => new PaddingRunnerSeam(new PaddingRunner(work, [], s, Clock, NullLogger<PaddingRunner>.Instance, new StringWriter())),
+        FakeWorkCalendar work, string path, ILogger logger, Func<TimeSpan, CancellationToken, Task> delay,
+        List<PollHistory>? histories = null) =>
+        new((s, history) =>
+            {
+                histories?.Add(history);
+                return new PaddingRunnerSeam(new PaddingRunner(
+                    work, [], s, Clock, NullLogger<PaddingRunner>.Instance, new StringWriter(), history: history));
+            },
             SettingsLoader.Load, path, logger, delay);
 
     private sealed class PaddingRunnerSeam(PaddingRunner inner) : IServiceRunner
@@ -223,8 +229,9 @@ public sealed class ServiceLoopTests : IDisposable
         WriteSettings(Yaml(30, 2));
         var reloaded = new FakeWorkCalendar();
         reloaded.Add(Gym());
+        var histories = new List<PollHistory>();
         var delays = new Delays(_ => WriteSettings(Yaml(10, 2)), stopAfter: 3);
-        await RunUntilStopped(Loop(reloaded, _path, NullLogger.Instance, delays.Delay));
+        await RunUntilStopped(Loop(reloaded, _path, NullLogger.Instance, delays.Delay, histories));
 
         WriteSettings(Yaml(10, 2));
         var restarted = new FakeWorkCalendar();
@@ -235,6 +242,25 @@ public sealed class ServiceLoopTests : IDisposable
             .Where(e => e.Tag is not null).Select(e => $"{e.Start}|{e.End}|{e.Title}|{e.Tag}").Order().ToList();
         Assert.Equal(Blocks(restarted), Blocks(reloaded));
         Assert.Equal(2, Blocks(restarted).Count);
+        Assert.Equal(3, histories.Count);
+        Assert.All(histories, h => Assert.Same(histories[0], h));
+    }
+
+    [Fact]
+    public async Task Reload_KeepsTheProtectionAgainstDuplicates()
+    {
+        WriteSettings(Yaml(30, 2));
+        var work = new FakeWorkCalendar();
+        work.Add(Gym());
+        var delays = new Delays(n =>
+        {
+            work.HideBlocks = true;
+            WriteSettings(Yaml(30, 2));
+        }, stopAfter: 5);
+
+        await RunUntilStopped(Loop(work, _path, NullLogger.Instance, delays.Delay));
+
+        Assert.Equal(4, Blocks(work));
     }
 
 
@@ -242,9 +268,13 @@ public sealed class ServiceLoopTests : IDisposable
         new("personal", "pgym", Local("2026-12-09 18:00"), Local("2026-12-09 19:00"), false, ShowAs.Busy, "Gym", [], null, null);
 
     private ServiceLoop LoopWithExtra(FakeWorkCalendar work, Func<bool> signedIn, Func<TimeSpan, CancellationToken, Task> delay) =>
-        new(s => new PaddingRunnerSeam(new PaddingRunner(
-                work, signedIn() ? [new FakeExtraCalendar("personal", [PersonalGym()])] : [], s, Clock,
-                NullLogger<PaddingRunner>.Instance, new StringWriter())),
+        new((s, history) =>
+            {
+                var isSignedIn = signedIn();
+                return new PaddingRunnerSeam(new PaddingRunner(
+                    work, isSignedIn ? [new FakeExtraCalendar("personal", [PersonalGym()])] : [], s, Clock,
+                    NullLogger<PaddingRunner>.Instance, new StringWriter(), isSignedIn ? [] : ["personal"], history));
+            },
             SettingsLoader.Load, _path, NullLogger.Instance, delay);
 
     private static int Blocks(FakeWorkCalendar work) => work.Events.Count(e => e.Tag is not null);
@@ -263,7 +293,7 @@ public sealed class ServiceLoopTests : IDisposable
     }
 
     [Fact]
-    public async Task Extra_SignOutRemovesItsBlocks_SignInBringsThemBack()
+    public async Task Extra_SignOutKeepsItsBlocks_SignInUsesThemAgain()
     {
         WriteSettings(Yaml(30, 2));
         var work = new FakeWorkCalendar();
@@ -280,8 +310,9 @@ public sealed class ServiceLoopTests : IDisposable
         await RunUntilStopped(LoopWithExtra(work, () => signedIn, delays.Delay));
 
         Assert.True(counts[0] > 2);
-        Assert.Equal(2, counts[1]);
+        Assert.Equal(counts[0], counts[1]);
         Assert.Equal(counts[0], counts[2]);
+        Assert.Equal(counts[0], work.Calls.Count);
     }
 
     [Fact]
@@ -304,7 +335,7 @@ public sealed class ServiceLoopTests : IDisposable
     }
 
     [Fact]
-    public async Task Extra_SignedInButReadFails_StillSkipsTheRun()
+    public async Task Extra_SignedInButReadFails_StillPadsWorkEvents()
     {
         var work = new FakeWorkCalendar();
         work.Add(Gym());
@@ -319,8 +350,9 @@ public sealed class ServiceLoopTests : IDisposable
 
         var result = await runner.RunPollAsync(CancellationToken.None);
 
-        Assert.True(result.Skipped);
-        Assert.Empty(work.Calls);
+        Assert.False(result.Skipped);
+        Assert.Equal(2, result.Created);
+        Assert.Equal("personal", Assert.Single(result.CalendarErrors!).Calendar);
     }
 
     private sealed class SkippingRunner(IServiceRunner inner, List<string> skipped) : IServiceRunner
@@ -333,7 +365,7 @@ public sealed class ServiceLoopTests : IDisposable
     private ServiceLoop LoopWithSkips(
         FakeWorkCalendar work, Func<bool> signedIn, List<string> builds, Func<string, bool> check, Func<TimeSpan, CancellationToken, Task> delay,
         ILogger? logger = null) =>
-        new(s =>
+        new((s, history) =>
             {
                 var skipped = new List<string>();
                 if (!signedIn())
@@ -343,7 +375,7 @@ public sealed class ServiceLoopTests : IDisposable
                 builds.Add(string.Join(",", skipped));
                 return new SkippingRunner(new PaddingRunnerSeam(new PaddingRunner(
                     work, signedIn() ? [new FakeExtraCalendar("personal", [PersonalGym()])] : [], s, Clock,
-                    NullLogger<PaddingRunner>.Instance, new StringWriter())), skipped);
+                    NullLogger<PaddingRunner>.Instance, new StringWriter(), skipped, history)), skipped);
             },
             SettingsLoader.Load, _path, logger ?? NullLogger.Instance, delay, (_, key) => check(key));
 
@@ -477,7 +509,7 @@ public sealed class ServiceLoopTests : IDisposable
             }
         }, stopAfter: 4);
         var loop = new ServiceLoop(
-            s =>
+            (s, _) =>
             {
                 var skipped = new List<string>();
                 var readers = ExtraCalendarFactory.Create(
@@ -536,7 +568,7 @@ public sealed class ServiceLoopTests : IDisposable
         var logger = new CapturingLogger<ServiceLoopTests>();
         var delays = new Delays(stopAfter: 3);
 
-        await RunUntilStopped(new ServiceLoop(_ => new ThrowingRunner(), SettingsLoader.Load, _path, logger, delays.Delay));
+        await RunUntilStopped(new ServiceLoop((_, _) => new ThrowingRunner(), SettingsLoader.Load, _path, logger, delays.Delay));
 
         Assert.Equal(3, delays.Seen.Count);
         Assert.Equal(3, logger.Errors.Count(m => m.Contains("Run failed")));
@@ -563,7 +595,7 @@ public sealed class ServiceLoopTests : IDisposable
             }
         }, stopAfter: 5);
         var loop = new ServiceLoop(
-            _ => secretSaved
+            (_, _) => secretSaved
                 ? new FixedRunner([])
                 : throw new SettingsException(["Environment variable PAD_GOOGLE_CLIENT_SECRET is not set."]),
             SettingsLoader.Load, _path, logger, delays.Delay, reportSettings: reports.Add);
@@ -599,7 +631,7 @@ public sealed class ServiceLoopTests : IDisposable
             }
         }, stopAfter: 4);
         var loop = new ServiceLoop(
-            _ => failure.Length == 0 ? new FixedRunner([]) : throw new SettingsException([failure]),
+            (_, _) => failure.Length == 0 ? new FixedRunner([]) : throw new SettingsException([failure]),
             SettingsLoader.Load, _path, logger, delays.Delay);
 
         await RunUntilStopped(loop);
@@ -630,7 +662,7 @@ public sealed class ServiceLoopTests : IDisposable
         try
         {
             await RunUntilStopped(new ServiceLoop(
-                _ => new FixedRunner([]), SettingsLoader.Load, _path, NullLogger.Instance, delays.Delay, reportSettings: reports.Add));
+                (_, _) => new FixedRunner([]), SettingsLoader.Load, _path, NullLogger.Instance, delays.Delay, reportSettings: reports.Add));
         }
         finally
         {
@@ -646,7 +678,7 @@ public sealed class ServiceLoopTests : IDisposable
         WriteSettings(Yaml(30, 2));
         var reports = new List<string?>();
         var loop = new ServiceLoop(
-            _ => throw new SettingsException(["Environment variable PAD_MS_CLIENT_ID is not set.", "Calendar 'x' is missing the name of an environment variable."]),
+            (_, _) => throw new SettingsException(["Environment variable PAD_MS_CLIENT_ID is not set.", "Calendar 'x' is missing the name of an environment variable."]),
             SettingsLoader.Load, _path, NullLogger.Instance, new Delays().Delay, reportSettings: reports.Add);
 
         await Assert.ThrowsAsync<SettingsException>(() => loop.RunAsync(CancellationToken.None));
@@ -661,7 +693,7 @@ public sealed class ServiceLoopTests : IDisposable
         WriteSettings("timeZone: Mars/Base\n");
         var reports = new List<string?>();
         var loop = new ServiceLoop(
-            _ => new FixedRunner([]), SettingsLoader.Load, _path, NullLogger.Instance, new Delays().Delay, reportSettings: reports.Add);
+            (_, _) => new FixedRunner([]), SettingsLoader.Load, _path, NullLogger.Instance, new Delays().Delay, reportSettings: reports.Add);
 
         await Assert.ThrowsAsync<SettingsException>(() => loop.RunAsync(CancellationToken.None));
 

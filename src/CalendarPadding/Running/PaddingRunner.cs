@@ -1,4 +1,6 @@
+using System.Net;
 using CalendarPadding.Calendars;
+using CalendarPadding.Calendars.Graph;
 using CalendarPadding.Planning;
 using CalendarPadding.Reconcile;
 using CalendarPadding.Settings;
@@ -16,13 +18,17 @@ public sealed record RunResult(
     public bool SomeMayRemain { get; init; }
 }
 
+// skippedCalendars are the keys of extra calendars that are in the settings but have no reader, such as one not signed in.
+// history holds what earlier polls left; the runner starts a new one when it is null.
 public sealed class PaddingRunner(
     IWorkCalendar work,
     IReadOnlyList<ICalendarReader> extras,
     PaddingSettings settings,
     IClock clock,
     ILogger<PaddingRunner> logger,
-    TextWriter output) : IServiceRunner
+    TextWriter output,
+    IReadOnlyCollection<string>? skippedCalendars = null,
+    PollHistory? history = null) : IServiceRunner
 {
     private static readonly Duration ReadMargin = Duration.FromDays(1);
     private static readonly Duration RemoveAllPast = Duration.FromDays(400);
@@ -31,12 +37,8 @@ public sealed class PaddingRunner(
     private readonly ILogger<PaddingRunner> _logger = logger;
     private readonly LocalDateTimePattern _linePattern = LocalDateTimePattern.CreateWithInvariantCulture(Constants.DryRunDateTimeFormat);
     private readonly LocalTimePattern _timePattern = LocalTimePattern.CreateWithInvariantCulture(Constants.DryRunTimeFormat);
-    private readonly Dictionary<string, int> _incompleteReadsInARow = new(StringComparer.Ordinal);
+    private readonly PollHistory _history = history ?? new PollHistory();
     private readonly KeepFreeNoRoomLog _keepFreeNoRoomLog = new();
-
-    private IReadOnlySet<BlockTag> _createdLastPoll = new HashSet<BlockTag>();
-    private IReadOnlySet<BlockTag> _recreatedLastPoll = new HashSet<BlockTag>();
-    private int _blocksSeenLastPoll;
 
     // The reason of the last tag-lookup problem logged, or null after a lookup that worked.
     private string? _lookupProblem;
@@ -57,26 +59,23 @@ public sealed class PaddingRunner(
         readers.AddRange(extras);
         var reads = readers.Select(r => ReadOneAsync(r, window, ct)).ToList();
         var results = await Task.WhenAll(reads);
-        var failed = results.FirstOrDefault(r => r.Events is null);
-        if (failed is not null)
-        {
-            return Skip(
-                string.Format(Constants.ReadingCalendarFailedFormat, failed.Key),
-                results.Where(r => r.Failure is not null).Select(r => CalendarError.For(r.Key, r.Failure!)).ToList());
-        }
-
+        var calendarErrors = results.Where(r => r.Failure is not null).Select(r => CalendarError.For(r.Key, r.Failure!)).ToList();
         var workRead = results.First(r => r.Key == work.Key);
+        if (workRead.Events is null)
+        {
+            return Skip(string.Format(Constants.ReadingCalendarFailedFormat, work.Key), calendarErrors);
+        }
         if (!workRead.Complete)
         {
             return Skip($"Calendar '{work.Key}' was not read completely");
         }
 
-        var workEvents = workRead.Events!;
-        CheckBlocksKeepTheirTag(workEvents);
+        CheckBlocksKeepTheirTag(workRead.Events!);
+        var workEvents = OwnTagsOnly(workRead.Events!);
         var existing = ExistingBlocks(workEvents);
         var blocksBySpan = existing.ToLookup(b => new Span(b.Start, b.End));
         var all = new List<CalendarEvent>(workEvents);
-        foreach (var extra in results.Where(r => r.Key != work.Key))
+        foreach (var extra in results.Where(r => r.Key != work.Key && r.Events is not null))
         {
             CheckNotSelfFeed(extra.Key, extra.Events!, blocksBySpan);
             all.AddRange(extra.Events!.Where(e => !IsCopyOfBlock(extra.Key, e, blocksBySpan)));
@@ -85,6 +84,7 @@ public sealed class PaddingRunner(
         var diff = Reconciler.Diff(planned, existing, scope, startOfToday, SourceGone(results));
         var plan = KeepBlocksOfIncompleteReads(diff, existing, results);
         HashSet<BlockTag> repeats = checkRepeats ? CheckRepeats(plan, existing.Count) : [];
+        plan = plan with { Create = plan.Create.Where(c => !_history.NotCreatedAgain.Contains(c.Tag)).ToList() };
         var plannedOutside = Reconciler.PlannedOutside(planned, scope);
         var found = await FindBlocksToMoveAsync(plan, existing, plannedOutside, now, ct);
         var creates = plan.Create.Count;
@@ -94,9 +94,10 @@ public sealed class PaddingRunner(
             _logger.LogInformation(Constants.BlocksMovedMessage, creates - plan.Create.Count);
         }
 
+        var byId = existing.Concat(found).ToDictionary(e => e.EventId);
+        var written = new Written(plan.Create.Count, plan.Update.Count, plan.Delete.Count);
         if (dryRun)
         {
-            var byId = existing.Concat(found).ToDictionary(e => e.EventId);
             foreach (var id in plan.Delete)
             {
                 WriteLine("delete", byId[id].Subject, byId[id].Start, byId[id].End);
@@ -112,39 +113,97 @@ public sealed class PaddingRunner(
         }
         else
         {
-            foreach (var id in plan.Delete)
-            {
-                await work.DeleteBlockAsync(id, ct);
-            }
-            foreach (var u in plan.Update)
-            {
-                await work.UpdateBlockAsync(u.EventId, u.Block, ct);
-            }
-            var created = new HashSet<BlockTag>();
-            var completed = false;
-            try
-            {
-                foreach (var c in plan.Create)
-                {
-                    await work.CreateBlockAsync(c, ct);
-                    created.Add(c.Tag);
-                }
-                completed = true;
-            }
-            finally
-            {
-                if (checkRepeats)
-                {
-                    RememberPoll(created, repeats, existing.Count, completed);
-                }
-            }
+            written = await WriteAsync(plan, existing, byId, repeats, checkRepeats, ct);
         }
 
-        var result = new RunResult(plan.Create.Count, plan.Update.Count, plan.Delete.Count, false, null);
+        var result = new RunResult(
+            written.Created, written.Updated, written.Deleted, false, null, calendarErrors.Count > 0 ? calendarErrors : null);
         _logger.LogInformation(
             "Run finished: {Created} created, {Updated} updated, {Deleted} deleted, dry run {DryRun}",
             result.Created, result.Updated, result.Deleted, dryRun);
         return result;
+    }
+
+    private sealed record Written(int Created, int Updated, int Deleted);
+
+    // Deletes, updates, stamps and creates the blocks of the plan, skipping each write Graph rejects for that block alone.
+    private async Task<Written> WriteAsync(
+        ReconcilePlan plan,
+        IReadOnlyList<ExistingBlock> existing,
+        IReadOnlyDictionary<string, ExistingBlock> byId,
+        HashSet<BlockTag> repeats,
+        bool checkRepeats,
+        CancellationToken ct)
+    {
+        var existingIds = existing.Select(b => b.EventId).ToHashSet(StringComparer.Ordinal);
+        var blocksLeft = existing.Count;
+        var deleted = 0;
+        var updated = 0;
+        var created = new HashSet<BlockTag>();
+        var completed = false;
+        try
+        {
+            foreach (var id in plan.Delete)
+            {
+                if (await TryWriteAsync(Constants.WriteDelete, id, byId[id].Tag.Side, byId[id].Start, true, () => work.DeleteBlockAsync(id, ct)))
+                {
+                    deleted++;
+                    blocksLeft -= existingIds.Contains(id) ? 1 : 0;
+                }
+            }
+            foreach (var u in plan.Update)
+            {
+                if (await TryWriteAsync(Constants.WriteUpdate, u.EventId, u.Block.Tag.Side, u.Block.Start, true,
+                        () => work.UpdateBlockAsync(u.EventId, u.Block, ct)))
+                {
+                    updated++;
+                    blocksLeft += existingIds.Contains(u.EventId) ? 0 : 1;
+                }
+            }
+            foreach (var id in KeptWithoutOwner(byId.Values, plan))
+            {
+                await TryWriteAsync(Constants.WriteMark, id, byId[id].Tag.Side, byId[id].Start, true, () => work.MarkOwnAsync(id, ct));
+            }
+            foreach (var c in plan.Create)
+            {
+                if (await TryWriteAsync(Constants.WriteCreate, c.Tag.Format(), c.Tag.Side, c.Start, false,
+                        () => work.CreateBlockAsync(c, ct)))
+                {
+                    created.Add(c.Tag);
+                    blocksLeft++;
+                }
+            }
+            completed = true;
+        }
+        finally
+        {
+            if (checkRepeats)
+            {
+                RememberPoll(created, repeats, blocksLeft, completed);
+            }
+        }
+        return new Written(created.Count, updated, deleted);
+    }
+
+    // Runs write and gives true, or gives false when Graph rejects it for that block alone: 400, or 403 for a write to an
+    // existing block. Each rejected write is logged once per block.
+    private async Task<bool> TryWriteAsync(
+        string action, string blockKey, BlockSide side, Instant start, bool toExistingBlock, Func<Task> write)
+    {
+        try
+        {
+            await write();
+            return true;
+        }
+        catch (ODataError ex) when (ex.ResponseStatusCode == (int)HttpStatusCode.BadRequest
+            || (toExistingBlock && ex.ResponseStatusCode == (int)HttpStatusCode.Forbidden))
+        {
+            if (_history.RejectedWrites.Add(action + Constants.LogOnceKeySeparator + blockKey))
+            {
+                _logger.LogWarning(Constants.BlockWriteRejectedLog, action, side, start, ErrorText.Describe(ex));
+            }
+            return false;
+        }
     }
 
     public async Task<RunResult> RemoveAllAsync(bool dryRun, CancellationToken ct)
@@ -266,6 +325,8 @@ public sealed class PaddingRunner(
         return found;
     }
 
+    // Keeps the blocks of each calendar that was not read completely, failed or was skipped, and every day full and keep free
+    // block as it is.
     private ReconcilePlan KeepBlocksOfIncompleteReads(
         ReconcilePlan plan, IReadOnlyList<ExistingBlock> existing, IReadOnlyList<ReadResult> results)
     {
@@ -273,21 +334,22 @@ public sealed class PaddingRunner(
         {
             if (result.Complete)
             {
-                _incompleteReadsInARow.Remove(result.Key);
+                _history.IncompleteReadsInARow.Remove(result.Key);
             }
             else if (result.Fresh)
             {
-                _incompleteReadsInARow[result.Key] = _incompleteReadsInARow.GetValueOrDefault(result.Key) + 1;
+                _history.IncompleteReadsInARow[result.Key] = _history.IncompleteReadsInARow.GetValueOrDefault(result.Key) + 1;
             }
         }
-        var incomplete = results.Where(r => !r.Complete).Select(r => r.Key).ToHashSet(StringComparer.Ordinal);
+        var notRead = results.Where(r => !r.Complete).Select(r => r.Key).ToList();
+        var incomplete = notRead.Concat(skippedCalendars ?? []).ToHashSet(StringComparer.Ordinal);
         if (incomplete.Count == 0)
         {
             return plan;
         }
-        foreach (var key in incomplete)
+        foreach (var key in notRead)
         {
-            var inARow = _incompleteReadsInARow.GetValueOrDefault(key);
+            var inARow = _history.IncompleteReadsInARow.GetValueOrDefault(key);
             if (inARow >= Constants.IncompleteReadErrorPolls)
             {
                 _logger.LogError(
@@ -312,17 +374,29 @@ public sealed class PaddingRunner(
 
     private static bool DependsOnEveryCalendar(BlockTag tag) => tag.Side is BlockSide.DayFull or BlockSide.KeepFree;
 
+    // Stops when every block vanished from the reads. Adds each block to create that the last poll created again to the
+    // blocks not created again, and gives the other blocks to create that the last poll created.
     private HashSet<BlockTag> CheckRepeats(ReconcilePlan plan, int blocksSeen)
     {
-        var collapsed = _blocksSeenLastPoll >= Constants.ReadBackCollapseMinBlocks
+        var collapsed = _history.BlocksSeenLastPoll >= Constants.ReadBackCollapseMinBlocks
             && blocksSeen == 0
             && plan.Create.Count >= Constants.ReadBackCollapseMinBlocks;
-        if (collapsed || plan.Create.Any(c => _recreatedLastPoll.Contains(c.Tag)))
+        if (collapsed)
         {
             throw new PaddingConfigurationException(
                 "Blocks created on the last run were not found again; stopping to avoid duplicates.");
         }
-        var repeats = plan.Create.Select(c => c.Tag).Where(_createdLastPoll.Contains).ToHashSet();
+        foreach (var block in plan.Create.Where(c => _history.RecreatedLastPoll.Contains(c.Tag)))
+        {
+            if (_history.NotCreatedAgain.Add(block.Tag))
+            {
+                _logger.LogWarning(Constants.BlockNotCreatedAgainLog, block.Subject, block.Start);
+            }
+        }
+        var repeats = plan.Create
+            .Select(c => c.Tag)
+            .Where(t => _history.CreatedLastPoll.Contains(t) && !_history.NotCreatedAgain.Contains(t))
+            .ToHashSet();
         if (repeats.Count > 0)
         {
             _logger.LogWarning(
@@ -332,18 +406,19 @@ public sealed class PaddingRunner(
         return repeats;
     }
 
-    private void RememberPoll(HashSet<BlockTag> created, HashSet<BlockTag> repeats, int blocksSeen, bool completed)
+    // blocksLeft is the number of blocks left after the writes made, including when a write stopped the run.
+    private void RememberPoll(HashSet<BlockTag> created, HashSet<BlockTag> repeats, int blocksLeft, bool completed)
     {
         var recreated = created.Where(repeats.Contains).ToHashSet();
+        _history.BlocksSeenLastPoll = blocksLeft;
         if (completed)
         {
-            _createdLastPoll = created;
-            _recreatedLastPoll = recreated;
-            _blocksSeenLastPoll = blocksSeen;
+            _history.CreatedLastPoll = created;
+            _history.RecreatedLastPoll = recreated;
             return;
         }
-        _createdLastPoll = _createdLastPoll.Union(created).ToHashSet();
-        _recreatedLastPoll = _recreatedLastPoll.Union(recreated).ToHashSet();
+        _history.CreatedLastPoll = _history.CreatedLastPoll.Union(created).ToHashSet();
+        _history.RecreatedLastPoll = _history.RecreatedLastPoll.Union(recreated).ToHashSet();
     }
 
     private void CheckBlocksKeepTheirTag(IReadOnlyList<CalendarEvent> workEvents)
@@ -362,7 +437,7 @@ public sealed class PaddingRunner(
 
     private sealed record Span(Instant Start, Instant End);
 
-    private static void CheckNotSelfFeed(
+    private void CheckNotSelfFeed(
         string key, IReadOnlyList<CalendarEvent> events, ILookup<Span, ExistingBlock> blocksBySpan)
     {
         var matches = events
@@ -376,13 +451,17 @@ public sealed class PaddingRunner(
         }
     }
 
-    private static bool IsCopyOfBlock(string key, CalendarEvent e, ILookup<Span, ExistingBlock> blocksBySpan) =>
+    private bool IsCopyOfBlock(string key, CalendarEvent e, ILookup<Span, ExistingBlock> blocksBySpan) =>
         blocksBySpan[new Span(e.Start, e.End)].Any(b => LooksLikeCopy(key, e, b));
 
-    private static bool LooksLikeCopy(string key, CalendarEvent e, ExistingBlock block) =>
+    // True when e has the span of a block that is not its own mirror and has the block's subject. A copy of a day full block
+    // may have any title, and a copy of a before or after block may also have no title or another block subject.
+    private bool LooksLikeCopy(string key, CalendarEvent e, ExistingBlock block) =>
         block.Tag != BlockTag.For(key, e.Id, BlockSide.Mirror)
-        && (block.Tag.Side is BlockSide.Before or BlockSide.After or BlockSide.DayFull
-            || string.Equals(e.Title, block.Subject, StringComparison.Ordinal));
+        && (block.Tag.Side is BlockSide.DayFull
+            || string.Equals(e.Title, block.Subject, StringComparison.Ordinal)
+            || (block.Tag.Side is BlockSide.Before or BlockSide.After
+                && (string.IsNullOrWhiteSpace(e.Title) || BlockPlanner.IsBlockSubject(e.Title, settings))));
 
     private RunResult Skip(string reason, IReadOnlyList<CalendarError>? calendarErrors = null)
     {
@@ -390,13 +469,32 @@ public sealed class PaddingRunner(
         return new RunResult(0, 0, 0, true, reason, calendarErrors);
     }
 
-    private static List<ExistingBlock> ExistingBlocks(IReadOnlyList<CalendarEvent> events) =>
+    // This app's own blocks among events.
+    private List<ExistingBlock> ExistingBlocks(IReadOnlyList<CalendarEvent> events) =>
         events
-            .Where(e => e.Tag is not null)
+            .Where(e => BlockPlanner.IsOwnBlock(e, settings))
             .GroupBy(e => e.Id, StringComparer.Ordinal)
             .Select(g => g.First())
-            .Select(e => new ExistingBlock(e.Id, e.Tag!, e.Start, e.End, e.Title ?? string.Empty, e.ShowAs))
+            .Select(e => new ExistingBlock(e.Id, e.Tag!, e.Start, e.End, e.Title ?? string.Empty, e.ShowAs)
+            {
+                NeedsOwner = e.OwnerId is null
+            })
             .ToList();
+
+    // The events with the tag removed from each tagged event that is not this app's own block.
+    private List<CalendarEvent> OwnTagsOnly(IReadOnlyList<CalendarEvent> events) =>
+        events.Select(e => e.Tag is null || BlockPlanner.IsOwnBlock(e, settings) ? e : e with { Tag = null }).ToList();
+
+    // The IDs of the blocks without an owner stamp that the plan does not delete.
+    private static List<string> KeptWithoutOwner(IEnumerable<ExistingBlock> blocks, ReconcilePlan plan)
+    {
+        var deleted = plan.Delete.ToHashSet(StringComparer.Ordinal);
+        return blocks
+            .Where(b => b.NeedsOwner && !deleted.Contains(b.EventId))
+            .Select(b => b.EventId)
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+    }
 
     private void WriteLine(string action, string subject, Instant start, Instant end)
     {

@@ -3,7 +3,11 @@ using NodaTime;
 
 namespace CalendarPadding.Reconcile;
 
-public sealed record ExistingBlock(string EventId, BlockTag Tag, Instant Start, Instant End, string Subject, ShowAs ShowAs);
+// NeedsOwner is true for a block that has no owner stamp yet.
+public sealed record ExistingBlock(string EventId, BlockTag Tag, Instant Start, Instant End, string Subject, ShowAs ShowAs)
+{
+    public bool NeedsOwner { get; init; }
+}
 
 public sealed record BlockUpdate(string EventId, PlannedBlock Block);
 
