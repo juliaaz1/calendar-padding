@@ -278,4 +278,26 @@ public sealed class IcsFeedReaderTests
 
         Assert.Equal(complete, read.Complete);
     }
+
+    [Fact]
+    public async Task FeedReader_OldBrokenEventWithAnAlarm_LeavesTheReadComplete()
+    {
+        const string alarm = "\r\nBEGIN:VALARM\r\nTRIGGER:-PT15M\r\nDURATION:PT5M\r\nREPEAT:1\r\nACTION:DISPLAY\r\nEND:VALARM";
+        var handler = new FakeHttpHandler((_, _) => FakeResponse.Ok(BrokenEventOn("20190109", alarm)));
+
+        var read = await Create(handler).ReadAsync(Window, CancellationToken.None);
+
+        Assert.True(read.Complete);
+    }
+
+    [Fact]
+    public async Task FeedReader_OldBrokenEventRepeatingAfterAnAlarm_MakesTheReadIncomplete()
+    {
+        const string alarmThenRule = "\r\nBEGIN:VALARM\r\nTRIGGER:-PT15M\r\nACTION:DISPLAY\r\nEND:VALARM\r\nRRULE:FREQ=DAILY";
+        var handler = new FakeHttpHandler((_, _) => FakeResponse.Ok(BrokenEventOn("20190109", alarmThenRule)));
+
+        var read = await Create(handler).ReadAsync(Window, CancellationToken.None);
+
+        Assert.False(read.Complete);
+    }
 }

@@ -112,12 +112,28 @@ public static class IcsEventMapper
 
     // True for a VEVENT block that could not be parsed when it repeats, has a DURATION or a start, end or RECURRENCE-ID that
     // can't be read, or has times or a RECURRENCE-ID that, read as UTC, may overlap the window.
+    // Lines inside a nested component such as VALARM are skipped.
     private static bool UnparsedEventMayReachWindow(string block, Interval window)
     {
         Instant? start = null;
         Instant? end = null;
-        foreach (var line in IcsComponentSplitter.UnfoldedLines(block))
+        var nested = 0;
+        foreach (var line in IcsComponentSplitter.UnfoldedLines(block).Skip(1))
         {
+            if (line.StartsWith(Constants.IcsBeginPrefix, StringComparison.OrdinalIgnoreCase))
+            {
+                nested++;
+                continue;
+            }
+            if (line.StartsWith(Constants.IcsEndPrefix, StringComparison.OrdinalIgnoreCase))
+            {
+                nested = Math.Max(0, nested - 1);
+                continue;
+            }
+            if (nested > 0)
+            {
+                continue;
+            }
             var name = line[..Math.Max(0, line.IndexOfAny([Constants.IcsValueSeparator, Constants.IcsParameterSeparator]))];
             if (name.Equals(Constants.IcsRRuleProperty, StringComparison.OrdinalIgnoreCase)
                 || name.Equals(Constants.IcsRDateProperty, StringComparison.OrdinalIgnoreCase)
