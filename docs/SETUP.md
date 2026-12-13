@@ -23,32 +23,36 @@ Most people can set everything up in the settings window. It edits `settings.yam
 5. Set your time zone, rules and the other settings, then save.
 6. Under General, turn on Run in the background. The service starts right away and again each time you sign in.
 
-The window shows whether each calendar is signed in, and a line at the top that says whether the service is running and when it last checked. Until a Microsoft app ID is saved or set in `PAD_MS_CLIENT_ID`, a note at the top of the window points to Calendars, Connection. The window marks the app IDs and the Google client secret when the service would be missing them. Sections that have a problem are marked, and each problem is shown next to its field.
+The window shows whether each calendar is signed in, and a line at the top that says whether the service is running and when it last checked. Until a Microsoft app ID is saved or set in `PAD_MS_CLIENT_ID`, a note at the top of the window points to Calendars, Connection. The window marks the app IDs and the Google client secret when the service would be missing them. It also checks the variables each CalDAV and ICS calendar names, as the service will see them, and says when one isn't set or doesn't hold an `https://` address. Sections that have a problem are marked, and each problem is shown next to its field. When Run in the background is on and the service isn't running, the status line turns red and says to press Start.
 
-Until your work calendar is signed in, a note at the top of every page and the "Writes to" card at the bottom left have a Sign in button. When the service's last check found that a saved sign-in had expired, the calendar's row, the card and the note say "Sign-in expired" and show Sign in again. When the saved sign-in was made with a different app ID or tenant than the ones in use now, they say so instead. After you sign in again, the status line says "Signed in. Waiting for the next check." until the service checks again. Under Calendars, Connection, each value set by an environment variable on this computer (`PAD_MS_CLIENT_ID`, `PAD_MS_TENANT`, `PAD_GOOGLE_CLIENT_ID` or `PAD_GOOGLE_CLIENT_SECRET`) is marked with the variable's name and the value in use. The Google client secret's value is never shown.
+Until your work calendar is signed in, a note at the top of every page and the "Writes to" card at the bottom left have a Sign in button. When the service's last check found that a saved sign-in had expired, the calendar's row, the card and the note say "Sign-in expired" and show Sign in again. When the saved sign-in was made with a different app ID or tenant than the ones in use now, they say so instead. After you sign in again, the status line says "Signed in. Waiting for the next check." until the service checks again. A sign-in that isn't finished in the browser within 5 minutes stops with "Sign-in timed out after 5 minutes. Try again." Under Calendars, Connection, each value set by an environment variable on this computer (`PAD_MS_CLIENT_ID`, `PAD_MS_TENANT`, `PAD_GOOGLE_CLIENT_ID` or `PAD_GOOGLE_CLIENT_SECRET`) is marked with the variable's name and the value in use. The Google client secret's value is never shown.
 
 How the window saves:
 
 - It checks the settings before it saves and writes the file in one step, so a failed save leaves your old file in place.
-- The first time it saves over a settings file, it keeps the old file as `settings.yaml.bak` next to it. Saving drops the comments in the file, and the window asks first when there are any.
-- If the file changed on disk while the window was open, the window asks before it overwrites it.
-- If the settings file has an error, the window shows the problems and lets you try again or start from the defaults.
+- The first time it saves over a settings file, it keeps the old file next to it with `.bak` added to its name (`settings.yaml.bak`). Saving drops the comments in the file, and the window asks first when there are any.
+- When `settings.yaml` is a symbolic link, the window saves the file it points to and keeps the link.
+- If the file changed on disk while the window was open, Save asks whether to reload it, overwrite it with the settings in the window, or keep editing.
+- With changes that aren't saved, Start and turning on Run in the background ask whether to save first.
+- If a value in the settings file fails its check, the window opens as usual with that field marked. If the file can't be read, for example because of a YAML mistake, the window lists each problem with its line and setting, and lets you try again or start from the defaults. Starting from the defaults puts the rules, busy days and calendars back to the defaults and keeps the app IDs under Connection when they can still be read. If the service is running, the window stops it first and says so. Press Start when your settings are ready.
 
-The window uses `./settings.yaml` and `./data` in the folder it starts in, or the files named by `PAD_SETTINGS` and `PAD_DATA_DIR`. Double-clicking the program on Windows normally starts it in the program's folder.
+The window uses `./settings.yaml` and `./data` in the folder it starts in, or the files named by `PAD_SETTINGS` and `PAD_DATA_DIR`. Opened by a double-click on Windows, also from a shortcut, the window always uses the program's folder.
 
 Run in the background keeps the service going without a terminal:
 
-- Windows: adds a value named `CalendarPadding` under `HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Run` with the command `"<path>\calendar-padding.exe" run --hidden`. The service starts without a window when you sign in. It starts in the program's folder, so it uses the settings and data folder next to the program.
-- macOS: writes a LaunchAgent named `io.github.juliaaz1.calendar-padding` to `~/Library/LaunchAgents` and loads it.
-- Linux: writes the systemd user unit `~/.config/systemd/user/calendar-padding.service`, reloads systemd, enables the unit and starts it. The unit restarts the service if it crashes, but not when the service exits with an error (exit code 1) or a settings problem (exit code 2). Start it again from the window after you fix the problem.
+- Windows: adds a value named `CalendarPadding` under `HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Run` with the command `"<path>\calendar-padding.exe" run --hidden`. The service starts in the background when you sign in. A terminal window may show for a moment. It starts in the program's folder and gets the environment variables saved for your Windows user. The Run entry can't hold variables, so if a variable the service needs (any `PAD_` variable, or one an extra calendar names) is set only in the terminal the window was opened from, turning the switch on is refused and names it. Save it for your user in the Environment Variables dialog or with `setx NAME "value"`.
+- macOS: writes a LaunchAgent named `io.github.juliaaz1.calendar-padding` to `~/Library/LaunchAgents` and loads it. The LaunchAgent holds the full paths of the settings file and data folder, and the variables the service needs (every `PAD_` variable and each variable an extra calendar names) as they are set for the window. Only your user can read it. launchd starts the service again when it ends with an error, at most once a minute.
+- Linux: writes the systemd user unit `~/.config/systemd/user/calendar-padding.service`, reloads systemd, enables the unit and starts it. It writes the same paths and variables to `~/.config/systemd/user/calendar-padding.env`, which only your user can read. The unit restarts the service a minute after it crashes or ends with exit code 2 (a data folder it can't use). It doesn't restart it after exit code 1, for example when another copy already runs. Settings problems don't end the service: it reports them and tries again at each poll.
 
-On every system, turning the switch on starts the service now if it isn't running, and turning it off stops it. If the entry starts another copy of the program, the window says where that copy is and shows the switch as off. Turning it on then points the entry at this copy.
+On macOS and Linux, the entry keeps the variables as they were when you turned the switch on. After you change one, turn Run in the background off and on again. The window says when a variable is set in its terminal but not in the entry.
 
-The switch is available only when the window uses the settings and data folder next to the program, which double-clicking does. If you opened the window from another folder, or set `PAD_SETTINGS` or `PAD_DATA_DIR` to somewhere else, the window says so and leaves the switch off.
+On every system, turning the switch on starts the service now if it isn't running, and turning it off stops it. On macOS and Linux, turning it on stops a service started from the window and starts it through the system. If that service doesn't stop, the window says so and leaves the switch off. If the entry starts another copy of the program, the window says where that copy is and shows the switch as off. Turning it on then points the entry at this copy. On Windows it also stops the service of that other copy.
 
-While the service runs, it reloads `settings.yaml` when the file changes, so a save in the window takes effect at the next poll. If the saved settings can't be used, for example because the Microsoft app ID or the Google client secret is missing, the service keeps the settings it had, logs why in `calendar-padding.log`, and the window's status line says "Your saved settings are not in use" with the reason. The service tries again at each poll, so a Google client secret saved later or a variable set later is picked up without another save. If the settings can't be used when the service starts, it logs the reason, writes it to `status.json` and exits with code 2. When you press Start, the window waits a few seconds and shows that reason if the service stops right away. A calendar that is not signed in yet is skipped with a warning that names `sign-in <key>`. While it is skipped, the blocks mirrored from it are removed. The service includes the calendar as soon as you sign in.
+Start and the switch work only when the window's settings file and data folder are the same whether their paths start from the current folder or from the program's folder. A double-click does that, and so do full paths in `PAD_SETTINGS` and `PAD_DATA_DIR`. Otherwise the window says so and leaves the switch off. On Windows, if `PAD_SETTINGS` or `PAD_DATA_DIR` is set only for this window, or has another value for your Windows user, Start still works, but the switch stays off and says which variable to save.
 
-Only one copy of the service runs for each data folder. A second `run` prints `Calendar padding is already running.` and exits with code 1.
+While the service runs, it reloads `settings.yaml` when the file changes, so a save in the window takes effect at the next poll. If the saved settings can't be used, for example because the Microsoft app ID or the Google client secret is missing, the service keeps the settings it had, logs why in `calendar-padding.log`, and the window's status line says "Your saved settings are not in use" with the reason. The service tries again at each poll, so a Google client secret saved later or a variable set later is picked up without another save. If the settings can't be used when the service starts, it logs the reason, writes it to `status.json` and tries again at each poll, every minute when the file doesn't load. When you press Start, the window waits a few seconds and shows the reason if the service stops right away or runs without your saved settings. A calendar that is not signed in yet is skipped with a warning that names `sign-in <key>`. While it is skipped, the blocks made from it are kept, and "Fully booked" and `keepFree` blocks are left as they are. The service includes the calendar as soon as you sign in.
+
+Only one copy of the service runs for each data folder. A second `run` tries for about a second, then prints `Calendar padding is already running.` and exits with code 1. Run one copy per work calendar. Two copies that write to the same work calendar, for example one on a laptop and one on a desktop, remove each other's blocks.
 
 Each `run` and `once` check writes `status.json` and appends to `calendar-padding.log` in the data folder. The window reads the status file to show whether the service is running. [Data and permissions](#data-and-permissions) says what they hold.
 
@@ -83,7 +87,7 @@ Remove all blocks, under General, deletes every block the service created, like 
    | `PAD_GOOGLE_CLIENT_SECRET` | Only if you use Google Calendar. |
    | `PAD_SETTINGS` | Optional. Path to the settings file. Default `./settings.yaml`. |
    | `PAD_DATA_DIR` | Optional. Folder for the sign-in files. Default `./data`. |
-   | `PAD_ENCRYPTION_KEY` | Only on a Linux server, in a Linux systemd service or in Docker, or with `PAD_TOKEN_PROTECTION=key`. Base64 text for 32 bytes. Encrypts the saved sign-ins where the system can't protect them. |
+   | `PAD_ENCRYPTION_KEY` | Only on a Linux server without a desktop session, in a system-wide systemd service or in Docker, or with `PAD_TOKEN_PROTECTION=key`. Base64 text for 32 bytes. Encrypts the saved sign-ins where the system can't protect them. |
    | `PAD_TOKEN_PROTECTION` | Optional. `auto` (the default) uses the system's protection where it is available and `PAD_ENCRYPTION_KEY` elsewhere. `key` always uses `PAD_ENCRYPTION_KEY`. Use `key` to sign in on one machine and copy the files to another. See [Where to sign in](#where-to-sign-in). |
 
    To set a variable for the current terminal:
@@ -91,11 +95,11 @@ Remove all blocks, under General, deletes every block the service created, like 
    - PowerShell: `$env:PAD_MS_CLIENT_ID = "<id>"`
    - macOS and Linux: `export PAD_MS_CLIENT_ID=<id>`
 
-   To keep a variable for new terminals on Windows, run `[Environment]::SetEnvironmentVariable('PAD_MS_CLIENT_ID', '<id>', 'User')` and open a new terminal. On macOS and Linux, add the `export` lines to your shell profile (`~/.zshrc` on macOS, `~/.bashrc` on most Linux systems). For a service, set the variables in the service definition. See [Running it](#running-it).
+   To keep a variable for new terminals on Windows, run `[Environment]::SetEnvironmentVariable('PAD_MS_CLIENT_ID', '<id>', 'User')` and open a new terminal. On macOS and Linux, add the `export` lines to your shell profile (`~/.zshrc` on macOS, `~/.bashrc` on most Linux systems). For a service, set the variables in the service definition. See [Running it](#running-it). Run in the background passes the window's variables to the service on macOS and Linux, so turn it off and on again after you change one. On Windows, save them for your user as above.
 
    On Windows, on macOS and on a Linux desktop, the system protects the saved sign-ins, so there is no key to create. See [Saved sign-ins](#saved-sign-ins).
 
-   A Linux server, a Linux systemd service and Docker have no system keyring. There, create a key once with openssl and set it as `PAD_ENCRYPTION_KEY`:
+   A Linux server without a desktop session, a system-wide systemd service and Docker have no system keyring. There, create a key once with openssl and set it as `PAD_ENCRYPTION_KEY`:
 
    ```
    openssl rand -base64 32
@@ -111,7 +115,7 @@ Remove all blocks, under General, deletes every block the service created, like 
 
 3. Copy `settings.example.yaml` to `settings.yaml` (`Copy-Item settings.example.yaml settings.yaml` in PowerShell, `cp settings.example.yaml settings.yaml` on macOS and Linux) and edit it. Set `timeZone` to the same time zone as your Outlook (an IANA id, for example `America/Chicago`). Other settings: `horizonDays` (1 to 365, default 60; make it at least as long as how far ahead your booking pages allow), `pollMinutes` (1 to 60, default 1), and `padShowAs`. Every setting is listed in the [Settings reference](#settings-reference).
 
-   If the settings file has a problem, the program prints each problem and exits with code 2. A YAML error names the line and column. A key the program doesn't know is rejected with `Unknown setting '<key>'`, and a key listed twice in the same section is rejected too.
+   If the settings file has a problem, the program prints each problem and exits with code 2. `run` instead logs the problem, writes it to `status.json` and tries again at each poll. A YAML error names the line and column. A key the program doesn't know is rejected with `Unknown setting '<key>'`, and a key listed twice in the same section is rejected too.
 
 4. Sign in to your work calendar:
 
@@ -156,10 +160,10 @@ Exit codes:
 | Code | When |
 |---|---|
 | 0 | The command finished. `run` also returns 0 when stopped with Ctrl+C or SIGTERM. `sign-in` returns 0 for a CalDAV or ICS key, which needs no sign-in. No command or `--help` prints the usage and returns 0. |
-| 1 | The command failed: an unknown command, an argument the command doesn't take (for example `once --dry-run`: use `dry-run` to see the changes without writing them), `run` when another copy already runs with the same data folder, `sign-in` without a key, `--device-code` for a Google calendar, a calendar that couldn't be read during `once` or `dry-run`, a work calendar that `remove-all` couldn't read completely, an expired sign-in, a missing environment variable during `sign-in`, `settings` on Linux without a desktop session, or any other error. `once`, `dry-run`, `remove-all` and `sign-in` also return 1 when stopped with Ctrl+C or SIGTERM before they finish. |
-| 2 | A settings problem found before the command starts: the settings file can't be read or has an error (except for `sign-in work`, which warns and carries on), or `sign-in` names a key that isn't in it. For `run`, `once`, `dry-run` and `remove-all`, also a missing or invalid environment variable or app ID: `PAD_MS_CLIENT_ID` (or `connection.microsoftClientId`), `PAD_ENCRYPTION_KEY` where the system can't protect sign-ins or `PAD_TOKEN_PROTECTION` is `key`, `PAD_TOKEN_PROTECTION`, the Google client variables, or a variable that an extra calendar names. Also a data folder the service can't create or use. |
+| 1 | The command failed: an unknown command, an argument the command doesn't take (for example `once --dry-run`: use `dry-run` to see the changes without writing them), `run` when another copy already runs with the same data folder (after trying for about a second), `sign-in` without a key, `--device-code` for a Google calendar, a calendar that couldn't be read during `once` or `dry-run`, a work calendar that `remove-all` couldn't read completely, an expired sign-in, a missing environment variable during `sign-in`, `settings` on Linux without a desktop session, or any other error. `once`, `dry-run`, `remove-all` and `sign-in` also return 1 when stopped with Ctrl+C or SIGTERM before they finish. |
+| 2 | A settings problem found before the command starts: the settings file can't be read or has an error (except for `sign-in work`, which warns and carries on), or `sign-in` names a key that isn't in it. For `once`, `dry-run` and `remove-all`, also a missing or invalid environment variable or app ID: `PAD_MS_CLIENT_ID` (or `connection.microsoftClientId`), `PAD_ENCRYPTION_KEY` where the system can't protect sign-ins or `PAD_TOKEN_PROTECTION` is `key`, `PAD_TOKEN_PROTECTION`, the Google client variables, or a variable that an extra calendar names. Also a data folder that can't be created, locked or used; the message names the folder. `run` exits with code 2 only for the data folder. It doesn't exit for a settings problem: it reports it and tries again. |
 
-`sign-in work` reads the settings file when it exists, to get the `connection` values. If the file doesn't load, it prints the problems as a warning and carries on with environment values. While `run` is running, a failed run doesn't end the program. It logs the error and tries again at the next poll.
+`sign-in work` reads the settings file when it exists, to get the `connection` values. If the file doesn't load, it prints the problems as a warning and carries on with environment values. `run` doesn't end for a failed run or for settings it can't use. It logs the error, writes it to `status.json` and tries again at the next poll.
 
 ## Connecting Outlook and Microsoft 365
 
@@ -199,7 +203,7 @@ The service keeps each sign-in in the system's protected storage:
 - macOS: an item in your login Keychain.
 - Linux desktop: an item in the system keyring, such as GNOME Keyring.
 
-These need no key, and only your user on that machine can read them. Where none of them is available, as on a Linux server, in a Linux systemd service or in Docker, the service encrypts the sign-ins with `PAD_ENCRYPTION_KEY` and stops with an error if the variable isn't set. With `PAD_TOKEN_PROTECTION=key`, the service always uses the key and moves nothing. The log says at each start which protection is in use. [Data and permissions](#data-and-permissions) lists the files and items.
+These need no key, and only your user on that machine can read them. Each data folder has its own saved sign-ins. Where none of them is available, as on a Linux server without a desktop session, in a system-wide systemd service or in Docker, the service encrypts the sign-ins with `PAD_ENCRYPTION_KEY` and stops with an error if the variable isn't set. With `PAD_TOKEN_PROTECTION=key`, the service always uses the key and moves nothing. The log says at each start which protection is in use. [Data and permissions](#data-and-permissions) lists the files and items.
 
 If you set `PAD_ENCRYPTION_KEY` for an earlier version, keep it set for the first start of this version. That start moves each saved sign-in to the system's protected storage and logs `Moved the saved sign-in`. After that, on Windows, macOS and a Linux desktop, you can remove the variable. On Windows, run `[Environment]::SetEnvironmentVariable('PAD_ENCRYPTION_KEY', $null, 'User')`. If the key is missing or wrong at that start, the log says so, and the old file stays until you set the key and start again or run `sign-in` again. After a new sign-in, you can delete any old `tokens-*.bin` and `google-*.bin` files left in the data folder.
 
@@ -211,11 +215,11 @@ Add them to `settings.yaml` under `extraCalendars`. Each needs a `key` and a `ty
 
 Never add a feed or calendar that contains this work calendar's own events. That includes the work calendar's published ICS link and any personal calendar that a sync tool fills from it. The service would read its own blocks back as new events. It doesn't mirror an event that a work event already covers. It also ignores any extra-calendar event that looks like a copy of one of its own blocks, as the next paragraph defines.
 
-If the service finds three or more events in one extra calendar that look like copies of its own blocks (the exact times of a padding block or a "Fully booked" block from [Limit meetings per day](#limit-meetings-per-day), or the exact times and subject of a "Busy" block or a block from [Keep time free](#keep-time-free)), it stops and writes nothing. The log says `Calendar '<key>' seems to contain this work calendar's own blocks. Remove it from extraCalendars.` Remove that calendar from `settings.yaml` and start the service again.
+If the service finds three or more events in one extra calendar that look like copies of its own blocks (the exact times of a "Fully booked" block from [Limit meetings per day](#limit-meetings-per-day), the exact times of a padding block with that block's subject, another block subject or no title, or the exact times and subject of a "Busy" block or a block from [Keep time free](#keep-time-free)), it stops and writes nothing. The log says `Calendar '<key>' seems to contain this work calendar's own blocks. Remove it from extraCalendars.` Remove that calendar from `settings.yaml` and start the service again.
 
-For ICS feeds and CalDAV calendars, the service reads time zones given as IANA IDs (for example `Europe/Berlin`), Windows IDs (for example `W. Europe Standard Time`) and zones defined in the feed's `VTIMEZONE` section. It skips an event in a time zone it can't identify. When some events in an extra calendar can't be read, it skips them, logs a warning and keeps all of that calendar's existing blocks for that run. Unreadable events that ended more than two days ago don't count. It also leaves all existing "Fully booked" and `keepFree` blocks as they are for that run. When an extra calendar is not read completely for 30 reads in a row, the warning becomes an error that names the calendar and says its blocks are not being removed. A feed link read again from the last read does not count as a new read. The error repeats at each poll until a read of that calendar is complete. When the work calendar is not read completely, the service skips that run and logs a warning. It creates, moves and deletes no blocks of any kind, because blocks it can't see might already be there.
+For ICS feeds and CalDAV calendars, the service reads time zones given as IANA IDs (for example `Europe/Berlin`), Windows IDs (for example `W. Europe Standard Time`) and zones defined in the feed's `VTIMEZONE` section. It skips an event in a time zone it can't identify. When some events in an extra calendar can't be read, it skips them, logs a warning and keeps all of that calendar's existing blocks for that run. Unreadable events that ended more than about a day and a half ago don't count. An event whose text is broken, for example a line in its description that is missing its leading space, is skipped too. It counts only if it repeats or ended less than about a day and a half ago. It also leaves all existing "Fully booked" and `keepFree` blocks as they are for that run. The same happens when an extra calendar can't be read at all, or is skipped because it is not signed in: its blocks stay, "Fully booked" and `keepFree` blocks stay as they are, and everything else is still padded. To remove the blocks of a calendar you no longer use, remove it from `extraCalendars`. When an extra calendar is not read completely for 30 reads in a row, the warning becomes an error that names the calendar and says its blocks are not being removed. A feed link read again from the last read does not count as a new read. The error repeats at each poll until a read of that calendar is complete. When the work calendar is not read completely, the service skips that run and logs a warning. It creates, moves and deletes no blocks of any kind, because blocks it can't see might already be there.
 
-Each read has limits. A feed download, a CalDAV answer or one page of a Google calendar answer over about 20 MB fails the read, and so do more than about 5,000 event occurrences from one calendar in one read. When a read fails, that run is skipped. A Google or Microsoft calendar that sends the same page again, or more than 1,000 pages, counts as not read completely. See [If it stops](#if-it-stops).
+Each read has limits. A feed download, a CalDAV answer or one page of a Google calendar answer over about 20 MB fails the read, and so do more than about 5,000 event occurrences from one calendar in one read. A feed link that returns a web page instead of a calendar fails the read, and the window says so. Feed links and CalDAV URLs may redirect up to 5 times, and only to `https://` addresses. A CalDAV redirect is followed only to a host in the same domain, such as from `caldav.icloud.com` to `p12-caldav.icloud.com`, and the user name and password are sent there again. When the work calendar can't be read, that run is skipped. When an extra calendar can't be read, its blocks are kept and the rest of the run goes ahead. The window and `status.json` show the error. A Google or Microsoft calendar that sends the same page again, or more than 1,000 pages, counts as not read completely. See [If it stops](#if-it-stops).
 
 ### Google Calendar
 
@@ -256,7 +260,7 @@ No sign-in command is needed. `usernameEnv` and `passwordEnv` are required. The 
 
 `email` is optional. Set it to your address in that calendar. An event where that address is an attendee who declined then counts as free.
 
-The URL must start with `https://` and point at one calendar collection. The server root and the calendar home (the folder that holds all your calendars) don't work. For iCloud the URL looks like `https://pNN-caldav.icloud.com/<id>/calendars/<calendar-guid>/`.
+The URL must start with `https://` and point at one calendar collection. The server root and the calendar home (the folder that holds all your calendars) don't work. For iCloud the URL looks like `https://pNN-caldav.icloud.com/<id>/calendars/<calendar-guid>/`. A URL on `caldav.icloud.com` that iCloud redirects to your `pNN-caldav.icloud.com` server also works.
 
 To find it, open the calendar's properties in a CalDAV client that shows the URL, such as Thunderbird (the Location field). Or ask the server with `curl`. For iCloud, with your Apple ID and the app-specific password, run the three commands below. They are for macOS and Linux. On Windows, type `curl.exe` and put each command on one line.
 
@@ -353,7 +357,7 @@ The names come from `noPaddingCategory` and `padCategoryPrefix` in settings.
 
 By default only events shown as Busy or Out of office are padded (`padShowAs` filters by that status only). All-day events get no default padding, but a matching rule or a Pad category still pads them.
 
-The service owns its blocks. If you edit or delete one, the next run puts it back. To change padding, change the rule or give the event one of the two categories above. The service never creates, changes or deletes an event that doesn't carry its mark.
+The service owns its blocks. If you edit or delete one, the next run puts it back. To change padding, change the rule or give the event one of the two categories above. The service changes or deletes only blocks it created. If you copy a block or invite people to one, that event becomes yours: the service no longer changes or deletes it and makes a new block where one is needed.
 
 ## Limit meetings per day
 
@@ -435,7 +439,7 @@ What you can set:
 - `prefer` needs `minutes`. It defaults to `from` and must leave room for `minutes` before `to`.
 - You can list up to 10 rules. Each block belongs to its rule's place in the list, so changing the order of rules moves the blocks once.
 
-The blocks look like the other blocks: Busy, Private and in the `blockCategory` category. They never get padding and never count toward `dailyLimit`, even when a rule's `titleContains` matches the label. On a day that reaches `dailyLimit`, the "Fully booked" blocks fill the time around them. When an extra calendar is not read completely, the service leaves the existing `keepFree` blocks as they are for that run, because where they go depends on every calendar. It still adds a block on a listed day that has none. When the work calendar is not read completely, it skips the whole run. `remove-all` deletes them with the other blocks.
+The blocks look like the other blocks: Busy, Private and in the `blockCategory` category. They never get padding and never count toward `dailyLimit`, even when a rule's `titleContains` matches the label. On a day that reaches `dailyLimit`, the "Fully booked" blocks fill the time around them. When an extra calendar is not read completely, can't be read or is not signed in, the service leaves the existing `keepFree` blocks as they are for that run, because where they go depends on every calendar. It still adds a block on a listed day that has none. When the work calendar is not read completely, it skips the whole run. `remove-all` deletes them with the other blocks.
 
 ## Microsoft Bookings settings
 
@@ -525,7 +529,7 @@ MSAL, the Microsoft sign-in library, also requests `openid`, `profile` and `offl
 
 What it reads:
 
-- From Outlook, through Microsoft Graph: each event's `id`, `subject`, `start`, `end`, `isAllDay`, `showAs`, `categories`, `location`, `isCancelled`, `isOrganizer` and `attendees`, plus the hidden tag of its own blocks.
+- From Outlook, through Microsoft Graph: each event's `id`, `subject`, `start`, `end`, `isAllDay`, `showAs`, `categories`, `location`, `isCancelled`, `isOrganizer` and `attendees`, plus the two hidden properties of its own blocks.
 - From Google: each event's `id`, `summary`, `location`, `start`, `end`, `transparency` and `status`, whether you organized it, and for each attendee whether it is you, the response and whether it is a room or resource.
 - From CalDAV and ICS: the calendar data the server sends.
 
@@ -536,31 +540,32 @@ Hosts it connects to:
 - `login.microsoftonline.com` for Microsoft sign-in
 - `graph.microsoft.com` for Outlook calendars
 - `accounts.google.com`, `oauth2.googleapis.com` and `www.googleapis.com`, only if you use Google Calendar
-- the CalDAV and ICS hosts you set in environment variables
+- the CalDAV and ICS hosts you set in environment variables, and the `https://` addresses they redirect to (for CalDAV, only hosts in the same domain)
 
 Sign-in also opens Microsoft or Google sign-in pages in your browser.
 
 What it stores: the saved sign-ins, one for each Microsoft account (`tokens-<key>`) and one for each Google calendar (`google-` and a hash of the calendar key).
 
 - Windows: `tokens-<key>.protected` and `google-*.protected` files in the data folder, encrypted with Windows data protection (DPAPI) for the current Windows user. Only that user on that machine can read them. Each file is written to a temporary file, flushed to disk and then moved into place.
-- macOS: items in the login Keychain with the service name `calendar-padding` and the file name as the account. The data folder holds an empty `.protected` file for each.
-- Linux desktop: items in the system keyring (Secret Service) labeled `calendar-padding sign-in`, with the attributes `application` set to `calendar-padding` and `item` set to the file name. The data folder holds an empty `.protected` file for each.
-- Where none of these is available, as on a Linux server, in a Linux systemd service or in Docker, or with `PAD_TOKEN_PROTECTION=key`: `tokens-<key>.bin` and `google-*.bin` files in the data folder, encrypted with AES-256-GCM using `PAD_ENCRYPTION_KEY`. Each file is written to a temporary file, flushed to disk and then moved into place.
+- macOS: items in the login Keychain with the service name `calendar-padding`. The account is the file name followed by `-` and 12 characters made from the data folder's full path, so each data folder has its own items. The data folder holds an empty `.protected` file for each.
+- Linux desktop: items in the system keyring (Secret Service) labeled `calendar-padding sign-in`, with the attributes `application` set to `calendar-padding` and `item` set to the file name followed by `-` and 12 characters made from the data folder's full path. The data folder holds an empty `.protected` file for each.
+- On macOS and Linux, a sign-in that an earlier version saved under the file name alone is copied to the new name the first time it is read. The old item stays. An empty `.moved` file next to each `.protected` file tells the service not to read the old item again.
+- Where none of these is available, as on a Linux server without a desktop session, in a system-wide systemd service or in Docker, or with `PAD_TOKEN_PROTECTION=key`: `tokens-<key>.bin` and `google-*.bin` files in the data folder, encrypted with AES-256-GCM using `PAD_ENCRYPTION_KEY`. Each file is written to a temporary file, flushed to disk and then moved into place.
 
-At each start, the service checks the system's protection. On Windows, it protects and reads back a test value in memory and writes nothing. On macOS and Linux, it saves, reads and removes a test item with a new random name each time (`protection-check-<random>` in the Keychain or keyring, with a short-lived marker file of the same name in the data folder). On macOS and Linux, the service creates the data folder with mode 0700, and the key-encrypted files with mode 0600. A data folder that already exists keeps its mode. On Windows, the files get the permissions of the folder they are in. The service keeps no event data or cache on disk.
+At each start, the service checks the system's protection. On Windows, it protects and reads back a test value in memory and writes nothing. On macOS and Linux, it saves, reads and removes a test item with a new random name each time (`protection-check-<random>` in the Keychain or keyring, with a short-lived marker file of the same name in the data folder). On macOS and Linux, the service creates the data folder with mode 0700, and the key-encrypted files with mode 0600. A data folder that already exists keeps its mode. On Windows, the files get the permissions of the folder they are in. The service keeps no event titles, locations or attendees on disk, and no cache of your calendars.
 
 Besides the sign-ins, the data folder holds these files:
 
-- `status.json`: written after each `run` or `once` check. It holds the time of the check, whether it worked, how many blocks were created, updated and deleted, an error message when it failed, the poll interval, the process ID, the keys of calendars that are not signed in yet, and for each calendar that could not be read, its key, the error and whether its saved sign-in was missing, expired or made for a different app or tenant. When `run` can't use the saved settings, it also holds the settings problems, such as a variable that isn't set, and the time it last tried them. The settings window reads it to show whether the service is running.
+- `status.json`: written after each `run` or `once` check. It holds the time of the check, whether it worked (a check where any calendar could not be read counts as failed), how many blocks were created, updated and deleted, an error message when it failed, the poll interval, the process ID, the keys of calendars that are not signed in yet, and for each calendar that could not be read, its key, the error and whether its saved sign-in was missing, expired or made for a different app or tenant. When `run` can't use the saved settings, it also holds the settings problems, such as a variable that isn't set, and the time it last tried them. The settings window reads it to show whether the service is running.
 - `calendar-padding.log`: the log of `run` and `once`, with the same messages they print to standard error. When it reaches 1 MB it is renamed to `calendar-padding.log.1`, which replaces the previous one. On macOS and Linux both files are created with mode 0600.
 - `run.lock` and `run.pid`: the lock that allows one copy of the service for each data folder, and the process ID of the copy that holds it.
 - `google-client-secret`: the Google client secret you enter in the settings window, saved like a sign-in (in the Keychain, the keyring, a Windows data protection file or an encrypted file, as described above).
 
-Next to the settings file, the window also writes `settings.yaml.bak`, a copy of the file as it was before the window first saved over it. Run in the background adds the entry described in [The settings window](#the-settings-window), and Uninstall below removes it.
+Next to the settings file, the window also writes `settings.yaml.bak` (the settings file's name with `.bak` added), a copy of the file as it was before the window first saved over it. Run in the background adds the entry described in [The settings window](#the-settings-window), and Uninstall below removes it. On macOS and Linux the entry holds the values of the variables the service needs, which can include a CalDAV password or `PAD_ENCRYPTION_KEY`. The LaunchAgent and `~/.config/systemd/user/calendar-padding.env` can be read only by your user.
 
-What it writes to Outlook: only its own blocks in the work calendar. Each block has a subject from your settings, a start and an end, and is Busy, Private, without a reminder and in the `blockCategory` category. Each block also carries a hidden tag. The tag holds a version, whether the block is before, after, a copy, a "Fully booked" block or a `keepFree` block, the key of the calendar the event came from, and a one-way hash (SHA-256, first 32 hex characters) of that event's ID. The service changes or deletes only events that carry its tag and that you organized. Extra calendars are only read.
+What it writes to Outlook: only its own blocks in the work calendar. Each block has a subject from your settings, a start and an end, and is Busy, Private, without a reminder and in the `blockCategory` category. Each block also carries two hidden properties: a tag and the block's own event ID. The tag holds a version, whether the block is before, after, a copy, a "Fully booked" block or a `keepFree` block, the key of the calendar the event came from, and a one-way hash (SHA-256, first 32 hex characters) of that event's ID. The service changes or deletes only events that carry its tag and their own event ID, that you organized and that have no invitees who are people. A block made by an earlier version has no ID yet. The service adds it the first time `run` or `once` sees the block, if the block still has a subject the service writes and the `blockCategory` category. Extra calendars are only read.
 
-Logs: the service writes its log to standard error and, for `run` and `once`, to `calendar-padding.log` in the data folder. The log holds counts, calendar keys, block subjects and times, and error types or codes. It never includes event titles, locations, attendees or tokens. `dry-run` prints block subjects and times to standard output. `sign-in` prints the account name it signed in with.
+Logs: the service writes its log to standard error and, for `run` and `once`, to `calendar-padding.log` in the data folder. The log holds counts, calendar keys, block subjects and times, the paths of its own files, and error types or codes. It never includes event titles, locations, attendees or tokens. `dry-run` prints block subjects and times to standard output. `sign-in` prints the account name it signed in with.
 
 ## For IT teams
 
@@ -597,7 +602,7 @@ Or compute the file's SHA-256 and compare it with the file's line in `SHA256SUMS
 
 It needs any always-on machine: a home server, a small cloud container or your own PC.
 
-On your own computer, turn on Run in the background in the [settings window](#the-settings-window). It does what the Task Scheduler, launchd and systemd steps below do, for your user, with the app IDs from your settings file. The rest of this section is for servers, services that run before anyone signs in, and Docker. Use one of the two ways for a data folder, because only one copy of the service runs for each data folder.
+On your own computer, turn on Run in the background in the [settings window](#the-settings-window). It does what the Task Scheduler, launchd and systemd steps below do, for your user, with the app IDs from your settings file. On macOS and Linux it also passes the variables set for the window. On Windows the variables must be saved for your user. The rest of this section is for servers, services that run before anyone signs in, and Docker. Use one of the two ways for a data folder, because only one copy of the service runs for each data folder.
 
 ### Single executable
 
@@ -646,7 +651,7 @@ Restart=on-failure
 WantedBy=multi-user.target
 ```
 
-A systemd service has no keyring, so it uses `PAD_ENCRYPTION_KEY`. `PAD_TOKEN_PROTECTION=key` makes every command started with this file use the key too, even on a desktop that has a keyring. Sign in with the service's user and variables, so the sign-in is saved with the key in the service's data folder:
+A system-wide systemd service has no keyring, so it uses `PAD_ENCRYPTION_KEY`. `PAD_TOKEN_PROTECTION=key` makes every command started with this file use the key too, even on a desktop that has a keyring. Sign in with the service's user and variables, so the sign-in is saved with the key in the service's data folder:
 
 ```
 sudo systemd-run --pty --uid=<user> -p WorkingDirectory=/opt/calendar-padding -p EnvironmentFile=/etc/calendar-padding.env /opt/calendar-padding/calendar-padding sign-in work --device-code
@@ -731,20 +736,32 @@ Run another command by adding it at the end, for example `docker run --rm -v /pa
 
 Nothing breaks. Blocks already in your calendar stay, and new padding appears the next time it runs.
 
-While any calendar can't be read, nothing changes in your work calendar. The same goes for a run where the work calendar is not read completely. The log names the calendar that failed. If the log says a sign-in expired, run `sign-in <key>` for that calendar.
+While the work calendar can't be read, nothing changes in it. The same goes for a run where the work calendar is not read completely. While an extra calendar can't be read or is not signed in, its blocks stay, "Fully booked" and `keepFree` blocks stay as they are, and everything else is still padded. The log names the calendar that failed. If the log says a sign-in expired, run `sign-in <key>` for that calendar.
+
+The window's status line says what went wrong and what to do, for example that the calendar refused the user name, password or link, or that the link no longer works. A message that ends with "It will try again at the next check" clears on its own.
 
 In `run` mode, the service checks that it can see the blocks it created on the previous run. This protects you from duplicate blocks when the service can't read its own mark back.
 
 - If a block it created on the previous run is missing (for example, you deleted it), it puts the block back once and logs a warning with the number of blocks.
-- If a block it put back that way is missing again on the next run, or if it suddenly sees none of its blocks after seeing three or more and would create three or more, it writes nothing and logs `Blocks created on the last run were not found again; stopping to avoid duplicates.`
+- If a block it put back that way is missing again on the next run, it stops putting that one block back until the program restarts, logs `Block <subject> at <time> was removed twice after it was created, so it is not created again until the service restarts` once, and keeps writing the other blocks.
+- If it suddenly sees none of its blocks after seeing three or more and would create three or more, it writes nothing and logs `Blocks created on the last run were not found again; stopping to avoid duplicates.`
 
-After that error, the `run` process keeps logging it at each poll and writes nothing until the missing blocks are found again or you restart the program. Before you restart, run `dry-run`. Restart only if the blocks it would create are not already in your calendar. If they are already there, the service can't see its own blocks, and a restart would add a copy of each one.
+After that error, the `run` process keeps logging it at each poll and writes nothing until the missing blocks are found again or you restart the program. Saving settings or signing in a calendar does not reset this. Before you restart, run `dry-run`. Restart only if the blocks it would create are not already in your calendar. If they are already there, the service can't see its own blocks, and a restart would add a copy of each one.
 
-To get rid of a single block, give its event the `No padding` category. Don't delete the block itself: the service puts a deleted block back, and if you delete it again, the service stops with the error above.
+To get rid of a single block, give its event the `No padding` category. If you delete a block twice, the service stops putting that one block back until it restarts.
 
 If you delete a block while a run is updating or deleting it, the run treats the block as gone and carries on.
 
+If Microsoft Graph rejects a change to one block, the service skips that block, logs `Microsoft Graph rejected the <action> of a <kind> block at <time>` once, and carries on with the others. It tries that block again at each check.
+
 If three or more events in your work calendar look like blocks without the service's hidden tag, the service writes nothing and logs `Blocks were found on the work calendar without their tag; stopping to avoid duplicates.` Such an event is not a meeting, has the `blockCategory` category (`Padding` by default) and has a subject the service writes, with the same capitals: `defaultPadding.label`, a rule's `labelBefore` or `labelAfter`, `mirrorSubject`, the `dailyLimit` `label` or a `keepFree` `label`. Such events are never padded. Delete copies of blocks that lost their tag, or change the subject or category of your own events. The check runs at each poll, so `run` continues once fewer than three are left.
+
+### Updating to a new version
+
+1. Download the new version and unpack it into a new folder.
+2. Keep your settings and sign-ins. Copy `settings.yaml` and the `data` folder from the old program's folder into the new one, or set `PAD_SETTINGS` and `PAD_DATA_DIR` to their full paths (on Windows, save them for your user). On macOS and Linux, saved sign-ins belong to the data folder's full path, so after copying the data folder you may need to sign in again and enter the Google client secret again. Pointing `PAD_DATA_DIR` at the old folder avoids that.
+3. Open the new version's settings window and turn on Run in the background under General. The entry then starts the new version. On Windows, turning it on also stops the old version's service. On macOS and Linux, the system restarts the service from the new version.
+4. Once the new version runs, delete the old folder, unless `PAD_SETTINGS` or `PAD_DATA_DIR` points into it.
 
 ### Uninstall
 

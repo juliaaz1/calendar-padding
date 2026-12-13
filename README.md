@@ -120,10 +120,10 @@ Every setting, the Google, iCloud and calendar feed steps, the Microsoft Booking
 
 - The blocks are marked **Private** and never copy anything from your events.
 - Events from your personal calendars appear at work only as plain **Busy** blocks. Their titles, places and attendees stay out.
-- It never edits or deletes an event it didn't create.
+- It never edits or deletes an event it didn't create. If you copy one of its blocks or invite people to one, that event is yours from then on, and the service leaves it alone.
 - Your sign-ins are protected by Windows, the macOS Keychain or the Linux keyring. On servers, in Docker, or anywhere you set `PAD_TOKEN_PROTECTION=key`, they are encrypted with your key.
 - Its status and log files hold times, counts, calendar keys and block names, and never event details from your calendars.
-- In Outlook it stores only its own blocks. Each one has a hidden tag with the calendar key and a one-way hash of the source event's ID.
+- In Outlook it stores only its own blocks. Each one has hidden properties: its own event ID, and a tag with the calendar key and a one-way hash of the source event's ID.
 
 The full list of permissions, data and hosts is in [Data and permissions](docs/SETUP.md#data-and-permissions).
 
