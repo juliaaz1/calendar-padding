@@ -145,7 +145,7 @@ public sealed class PaddingRunner(
         {
             foreach (var id in plan.Delete)
             {
-                if (await TryWriteAsync(Constants.WriteDelete, id, byId[id].Subject, byId[id].Start, true, () => work.DeleteBlockAsync(id, ct)))
+                if (await TryWriteAsync(Constants.WriteDelete, id, byId[id].Tag.Side, byId[id].Start, true, () => work.DeleteBlockAsync(id, ct)))
                 {
                     deleted++;
                     blocksLeft -= existingIds.Contains(id) ? 1 : 0;
@@ -153,7 +153,7 @@ public sealed class PaddingRunner(
             }
             foreach (var u in plan.Update)
             {
-                if (await TryWriteAsync(Constants.WriteUpdate, u.EventId, u.Block.Subject, u.Block.Start, true,
+                if (await TryWriteAsync(Constants.WriteUpdate, u.EventId, u.Block.Tag.Side, u.Block.Start, true,
                         () => work.UpdateBlockAsync(u.EventId, u.Block, ct)))
                 {
                     updated++;
@@ -162,11 +162,11 @@ public sealed class PaddingRunner(
             }
             foreach (var id in KeptWithoutOwner(byId.Values, plan))
             {
-                await TryWriteAsync(Constants.WriteMark, id, byId[id].Subject, byId[id].Start, true, () => work.MarkOwnAsync(id, ct));
+                await TryWriteAsync(Constants.WriteMark, id, byId[id].Tag.Side, byId[id].Start, true, () => work.MarkOwnAsync(id, ct));
             }
             foreach (var c in plan.Create)
             {
-                if (await TryWriteAsync(Constants.WriteCreate, c.Tag.Format(), c.Subject, c.Start, false,
+                if (await TryWriteAsync(Constants.WriteCreate, c.Tag.Format(), c.Tag.Side, c.Start, false,
                         () => work.CreateBlockAsync(c, ct)))
                 {
                     created.Add(c.Tag);
@@ -188,7 +188,7 @@ public sealed class PaddingRunner(
     // Runs write and gives true, or gives false when Graph rejects it for that block alone: 400, or 403 for a write to an
     // existing block. Each rejected write is logged once per block.
     private async Task<bool> TryWriteAsync(
-        string action, string blockKey, string subject, Instant start, bool toExistingBlock, Func<Task> write)
+        string action, string blockKey, BlockSide side, Instant start, bool toExistingBlock, Func<Task> write)
     {
         try
         {
@@ -200,7 +200,7 @@ public sealed class PaddingRunner(
         {
             if (_history.RejectedWrites.Add(action + Constants.LogOnceKeySeparator + blockKey))
             {
-                _logger.LogWarning(Constants.BlockWriteRejectedLog, action, subject, start, ErrorText.Describe(ex));
+                _logger.LogWarning(Constants.BlockWriteRejectedLog, action, side, start, ErrorText.Describe(ex));
             }
             return false;
         }

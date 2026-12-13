@@ -1843,6 +1843,25 @@ public sealed class PaddingRunnerTests
     };
 
     [Fact]
+    public async Task RunOnce_GraphRejectsDeletingARetitledBlock_LogsTheBlockKindAndNotItsTitle()
+    {
+        var logger = new CapturingLogger<PaddingRunner>();
+        var work = new FakeWorkCalendar();
+        work.Add(Gym("gym1"));
+        var runner = new PaddingRunner(work, [], BeforeOnly(), Clock, logger, new StringWriter());
+        await runner.RunOnceAsync(false, CancellationToken.None);
+        work.Replace(work.Events.First(e => e.Id == "block1") with { Title = "Call with Dr Lee" });
+        work.Remove("gym1");
+        work.FailWrite = call => call == "delete block1" ? GraphError(System.Net.HttpStatusCode.Forbidden) : null;
+
+        await runner.RunOnceAsync(false, CancellationToken.None);
+
+        var warning = Assert.Single(logger.Warnings, m => m.Contains("rejected"));
+        Assert.Contains(nameof(BlockSide.Before), warning);
+        Assert.DoesNotContain(logger.Messages, m => m.Contains("Dr Lee"));
+    }
+
+    [Fact]
     public async Task RunPoll_CreateFailsInThePollThatRemovedEveryBlock_NextPollCreatesWithoutStopping()
     {
         var work = new FakeWorkCalendar();
