@@ -27,6 +27,9 @@ public sealed class SettingsException : Exception
 
 public static class SettingsLoader
 {
+    private const string Matchers =
+        $"{SettingNames.TitleContains}, {SettingNames.CategoryEquals}, {SettingNames.LocationContains} or {SettingNames.Meetings}: true";
+
     private static readonly LocalTimePattern DailyLimitTimePattern =
         LocalTimePattern.CreateWithInvariantCulture(Constants.DailyLimitTimeFormat);
 
@@ -96,21 +99,21 @@ public static class SettingsLoader
         DateTimeZone? zone = null;
         if (string.IsNullOrWhiteSpace(dto.TimeZone))
         {
-            errors.Add("timeZone is required.");
+            errors.Add($"{SettingNames.TimeZone} is required.");
         }
         else
         {
             zone = DateTimeZoneProviders.Tzdb.GetZoneOrNull(dto.TimeZone);
             if (zone is null)
             {
-                errors.Add($"timeZone '{dto.TimeZone}' is not a known IANA time zone.");
+                errors.Add($"{SettingNames.TimeZone} '{dto.TimeZone}' is not a known IANA time zone.");
             }
         }
 
         var horizonDays = dto.HorizonDays ?? Constants.DefaultHorizonDays;
-        CheckRange("horizonDays", horizonDays, Constants.MinHorizonDays, Constants.MaxHorizonDays, errors);
+        CheckRange(SettingNames.HorizonDays, horizonDays, Constants.MinHorizonDays, Constants.MaxHorizonDays, errors);
         var pollMinutes = dto.PollMinutes ?? Constants.DefaultPollMinutes;
-        CheckRange("pollMinutes", pollMinutes, Constants.MinPollMinutes, Constants.MaxPollMinutes, errors);
+        CheckRange(SettingNames.PollMinutes, pollMinutes, Constants.MinPollMinutes, Constants.MaxPollMinutes, errors);
 
         var padShowAs = new HashSet<ShowAs>();
         if (dto.PadShowAs is null)
@@ -120,7 +123,7 @@ public static class SettingsLoader
         }
         else if (dto.PadShowAs.Count == 0)
         {
-            errors.Add("padShowAs must list at least one status.");
+            errors.Add($"{SettingNames.PadShowAs} must list at least one status.");
         }
         else
         {
@@ -132,41 +135,41 @@ public static class SettingsLoader
                 }
                 else
                 {
-                    errors.Add($"padShowAs value '{name}' is not one of: {string.Join(", ", Enum.GetNames<ShowAs>())}.");
+                    errors.Add($"{SettingNames.PadShowAs} value '{name}' is not one of: {string.Join(", ", Enum.GetNames<ShowAs>())}.");
                 }
             }
         }
 
         var defaultBefore = dto.DefaultPadding?.Before ?? Constants.DefaultPaddingMinutes;
         var defaultAfter = dto.DefaultPadding?.After ?? Constants.DefaultPaddingMinutes;
-        CheckRange("defaultPadding.before", defaultBefore, Constants.MinPaddingMinutes, Constants.MaxPaddingMinutes, errors);
-        CheckRange("defaultPadding.after", defaultAfter, Constants.MinPaddingMinutes, Constants.MaxPaddingMinutes, errors);
+        CheckRange(SettingNames.Field(SettingNames.DefaultPadding, SettingNames.Before), defaultBefore, Constants.MinPaddingMinutes, Constants.MaxPaddingMinutes, errors);
+        CheckRange(SettingNames.Field(SettingNames.DefaultPadding, SettingNames.After), defaultAfter, Constants.MinPaddingMinutes, Constants.MaxPaddingMinutes, errors);
         var defaultLabel = dto.DefaultPadding?.Label ?? Constants.DefaultLabel;
-        CheckText("defaultPadding.label", defaultLabel, errors);
+        CheckText(SettingNames.Field(SettingNames.DefaultPadding, SettingNames.Label), defaultLabel, errors);
         var blockCategory = dto.BlockCategory ?? Constants.DefaultBlockCategory;
         var noPaddingCategory = dto.NoPaddingCategory ?? Constants.DefaultNoPaddingCategory;
         var padCategoryPrefix = dto.PadCategoryPrefix ?? Constants.DefaultPadCategoryPrefix;
         var mirrorSubject = dto.MirrorSubject ?? Constants.DefaultMirrorSubject;
-        CheckText("blockCategory", blockCategory, errors);
-        CheckText("noPaddingCategory", noPaddingCategory, errors);
-        CheckText("padCategoryPrefix", padCategoryPrefix, errors);
-        CheckText("mirrorSubject", mirrorSubject, errors);
+        CheckText(SettingNames.BlockCategory, blockCategory, errors);
+        CheckText(SettingNames.NoPaddingCategory, noPaddingCategory, errors);
+        CheckText(SettingNames.PadCategoryPrefix, padCategoryPrefix, errors);
+        CheckText(SettingNames.MirrorSubject, mirrorSubject, errors);
 
         var rules = new List<PaddingRule>();
         for (var i = 0; i < (dto.Rules?.Count ?? 0); i++)
         {
             var rule = dto.Rules![i] ?? new RuleDto();
-            var name = $"rules[{i}]";
+            var name = SettingNames.Item(SettingNames.Rules, i);
             CheckMatcher(name, rule.TitleContains, rule.CategoryEquals, rule.LocationContains, rule.Meetings, errors);
 
             var before = rule.Before ?? defaultBefore;
             var after = rule.After ?? defaultAfter;
-            CheckRange($"{name}.before", before, Constants.MinPaddingMinutes, Constants.MaxPaddingMinutes, errors);
-            CheckRange($"{name}.after", after, Constants.MinPaddingMinutes, Constants.MaxPaddingMinutes, errors);
+            CheckRange(SettingNames.Field(name, SettingNames.Before), before, Constants.MinPaddingMinutes, Constants.MaxPaddingMinutes, errors);
+            CheckRange(SettingNames.Field(name, SettingNames.After), after, Constants.MinPaddingMinutes, Constants.MaxPaddingMinutes, errors);
             var labelBefore = rule.LabelBefore ?? defaultLabel;
             var labelAfter = rule.LabelAfter ?? defaultLabel;
-            CheckText($"{name}.labelBefore", labelBefore, errors);
-            CheckText($"{name}.labelAfter", labelAfter, errors);
+            CheckText(SettingNames.Field(name, SettingNames.LabelBefore), labelBefore, errors);
+            CheckText(SettingNames.Field(name, SettingNames.LabelAfter), labelAfter, errors);
             rules.Add(new PaddingRule(
                 rule.TitleContains, rule.CategoryEquals, rule.LocationContains,
                 before, after, labelBefore, labelAfter, rule.Meetings == true));
@@ -177,7 +180,7 @@ public static class SettingsLoader
         foreach (var calendar in (dto.ExtraCalendars ?? []).Select(c => c ?? new ExtraCalendarDto()))
         {
             var key = calendar.Key ?? string.Empty;
-            var name = $"extraCalendars '{key}'";
+            var name = $"{SettingNames.ExtraCalendars} '{key}'";
             if (string.IsNullOrWhiteSpace(key))
             {
                 errors.Add("An extra calendar has no key.");
@@ -206,12 +209,12 @@ public static class SettingsLoader
             }
             if (type is ExtraCalendarType.CalDav or ExtraCalendarType.Ics && string.IsNullOrWhiteSpace(calendar.UrlEnv))
             {
-                errors.Add($"{name} of type {type} needs urlEnv.");
+                errors.Add($"{name} of type {type} needs {SettingNames.UrlEnv}.");
             }
             if (type is ExtraCalendarType.CalDav
                 && (string.IsNullOrWhiteSpace(calendar.UsernameEnv) || string.IsNullOrWhiteSpace(calendar.PasswordEnv)))
             {
-                errors.Add($"{name} of type {type} needs usernameEnv and passwordEnv.");
+                errors.Add($"{name} of type {type} needs {SettingNames.UsernameEnv} and {SettingNames.PasswordEnv}.");
             }
             if (calendar.Email is not null && type is not (ExtraCalendarType.CalDav or ExtraCalendarType.Ics))
             {
@@ -251,32 +254,32 @@ public static class SettingsLoader
 
     private static DailyLimitSettings? BuildDailyLimit(DailyLimitDto dto, List<string> errors)
     {
-        const string name = "dailyLimit";
+        const string name = SettingNames.DailyLimit;
         var errorCount = errors.Count;
         if (dto.Max is null)
         {
-            errors.Add($"{name}.max is required.");
+            errors.Add($"{SettingNames.Field(name, SettingNames.Max)} is required.");
         }
         else
         {
-            CheckRange($"{name}.max", dto.Max.Value, Constants.MinDailyLimit, Constants.MaxDailyLimit, errors);
+            CheckRange(SettingNames.Field(name, SettingNames.Max), dto.Max.Value, Constants.MinDailyLimit, Constants.MaxDailyLimit, errors);
         }
 
-        var dayStart = ParseTime($"{name}.dayStart", dto.DayStart ?? Constants.DefaultDailyLimitDayStart, errors);
-        var dayEnd = ParseTime($"{name}.dayEnd", dto.DayEnd ?? Constants.DefaultDailyLimitDayEnd, errors);
+        var dayStart = ParseTime(SettingNames.Field(name, SettingNames.DayStart), dto.DayStart ?? Constants.DefaultDailyLimitDayStart, errors);
+        var dayEnd = ParseTime(SettingNames.Field(name, SettingNames.DayEnd), dto.DayEnd ?? Constants.DefaultDailyLimitDayEnd, errors);
         if (dayStart is not null && dayEnd is not null && dayEnd.Value <= dayStart.Value)
         {
-            errors.Add($"{name}.dayEnd must be after {name}.dayStart.");
+            errors.Add($"{SettingNames.Field(name, SettingNames.DayEnd)} must be after {SettingNames.Field(name, SettingNames.DayStart)}.");
         }
 
         var label = dto.Label ?? Constants.DefaultDailyLimitLabel;
-        CheckText($"{name}.label", label, errors);
+        CheckText(SettingNames.Field(name, SettingNames.Label), label, errors);
 
         var countWhen = new EventMatch(null, null, null, true);
         if (dto.CountWhen is not null)
         {
             var match = dto.CountWhen;
-            CheckMatcher($"{name}.countWhen", match.TitleContains, match.CategoryEquals, match.LocationContains, match.Meetings, errors);
+            CheckMatcher(SettingNames.Field(name, SettingNames.CountWhen), match.TitleContains, match.CategoryEquals, match.LocationContains, match.Meetings, errors);
             countWhen = new EventMatch(match.TitleContains, match.CategoryEquals, match.LocationContains, match.Meetings == true);
         }
 
@@ -296,12 +299,12 @@ public static class SettingsLoader
         }
         if (dtos.Count > Constants.MaxKeepFreeRules)
         {
-            errors.Add($"keepFree lists {dtos.Count} rules but allows at most {Constants.MaxKeepFreeRules}.");
+            errors.Add($"{SettingNames.KeepFree} lists {dtos.Count} rules but allows at most {Constants.MaxKeepFreeRules}.");
             return rules;
         }
         for (var i = 0; i < dtos.Count; i++)
         {
-            var rule = BuildKeepFreeRule($"keepFree[{i}]", dtos[i] ?? new KeepFreeDto(), errors);
+            var rule = BuildKeepFreeRule(SettingNames.Item(SettingNames.KeepFree, i), dtos[i] ?? new KeepFreeDto(), errors);
             if (rule is not null)
             {
                 rules.Add(rule);
@@ -315,22 +318,22 @@ public static class SettingsLoader
         var errorCount = errors.Count;
         if (dto.Label is null)
         {
-            errors.Add($"{name}.label is required.");
+            errors.Add($"{SettingNames.Field(name, SettingNames.Label)} is required.");
         }
         else
         {
-            CheckText($"{name}.label", dto.Label, errors);
+            CheckText(SettingNames.Field(name, SettingNames.Label), dto.Label, errors);
         }
 
-        var days = BuildDays($"{name}.days", dto.Days, errors);
-        var from = RequiredTime($"{name}.from", dto.From, errors);
-        var to = RequiredTime($"{name}.to", dto.To, errors);
+        var days = BuildDays(SettingNames.Field(name, SettingNames.Days), dto.Days, errors);
+        var from = RequiredTime(SettingNames.Field(name, SettingNames.From), dto.From, errors);
+        var to = RequiredTime(SettingNames.Field(name, SettingNames.To), dto.To, errors);
         if (from is not null && to is not null && to.Value <= from.Value)
         {
-            errors.Add($"{name}.to must be after {name}.from.");
+            errors.Add($"{SettingNames.Field(name, SettingNames.To)} must be after {SettingNames.Field(name, SettingNames.From)}.");
         }
 
-        var prefer = dto.Prefer is null ? null : ParseTime($"{name}.prefer", dto.Prefer, errors);
+        var prefer = dto.Prefer is null ? null : ParseTime(SettingNames.Field(name, SettingNames.Prefer), dto.Prefer, errors);
         if (errors.Count > errorCount || dto.Label is null || from is null || to is null)
         {
             return null;
@@ -339,17 +342,17 @@ public static class SettingsLoader
         var windowMinutes = (int)Period.Between(from.Value, to.Value, PeriodUnits.Minutes).Minutes;
         if (dto.Minutes is { } minutes)
         {
-            CheckRange($"{name}.minutes", minutes, Constants.MinKeepFreeMinutes, windowMinutes, errors);
+            CheckRange(SettingNames.Field(name, SettingNames.Minutes), minutes, Constants.MinKeepFreeMinutes, windowMinutes, errors);
             var latestStart = to.Value.PlusMinutes(-minutes);
             if (prefer is not null && errors.Count == errorCount && (prefer.Value < from.Value || prefer.Value > latestStart))
             {
                 errors.Add(
-                    $"{name}.prefer must be between {DailyLimitTimePattern.Format(from.Value)} and {DailyLimitTimePattern.Format(latestStart)}.");
+                    $"{SettingNames.Field(name, SettingNames.Prefer)} must be between {DailyLimitTimePattern.Format(from.Value)} and {DailyLimitTimePattern.Format(latestStart)}.");
             }
         }
         else if (prefer is not null)
         {
-            errors.Add($"{name}.prefer needs minutes.");
+            errors.Add($"{SettingNames.Field(name, SettingNames.Prefer)} needs {SettingNames.Minutes}.");
         }
 
         if (errors.Count > errorCount)
@@ -418,15 +421,15 @@ public static class SettingsLoader
             + (meetings == true ? 1 : 0);
         if (meetings == false)
         {
-            errors.Add($"{name}.meetings can only be true. Leave it out to match by title, category or location.");
+            errors.Add($"{SettingNames.Field(name, SettingNames.Meetings)} can only be true. Leave it out to match by title, category or location.");
         }
         else if (matchers == 0)
         {
-            errors.Add($"{name} needs one of titleContains, categoryEquals, locationContains or meetings: true.");
+            errors.Add($"{name} needs one of {Matchers}.");
         }
         else if (matchers > 1)
         {
-            errors.Add($"{name} must use only one of titleContains, categoryEquals, locationContains or meetings: true.");
+            errors.Add($"{name} must use only one of {Matchers}.");
         }
     }
 
@@ -475,7 +478,7 @@ public static class SettingsLoader
                 foreach (var (key, value) in mapping.Children)
                 {
                     var keyName = (key as YamlScalarNode)?.Value ?? key.ToString();
-                    var found = SettingAt(value, name.Length == 0 ? keyName : name + "." + keyName, mark);
+                    var found = SettingAt(value, name.Length == 0 ? keyName : SettingNames.Field(name, keyName), mark);
                     if (found is not null)
                     {
                         return found;
@@ -485,7 +488,7 @@ public static class SettingsLoader
             case YamlSequenceNode sequence:
                 for (var i = 0; i < sequence.Children.Count; i++)
                 {
-                    var found = SettingAt(sequence.Children[i], $"{name}[{i}]", mark);
+                    var found = SettingAt(sequence.Children[i], SettingNames.Item(name, i), mark);
                     if (found is not null)
                     {
                         return found;
