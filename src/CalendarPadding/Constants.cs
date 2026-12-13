@@ -260,6 +260,8 @@ public static class Constants
     public const string GraphBlockTagFilterFormat = "singleValueExtendedProperties/Any(ep: ep/id eq '{0}' and ep/value eq '{1}')";
     public const string ODataQuote = "'";
     public const string ODataEscapedQuote = "''";
+    public const string BlockNotCreatedAgainLog =
+        "Block {Subject} at {Start} was removed twice after it was created, so it is not created again until the service restarts";
     public const string BlocksMovedMessage = "Moving {Count} blocks found on other dates instead of creating them";
     public const int TagLookupLimit = 10;
     public const string BlockLookupFailedMessage = "Looking up blocks on other dates failed, so new blocks are created without moving old ones: {Reason}";

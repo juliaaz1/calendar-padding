@@ -82,6 +82,7 @@ public sealed class PaddingRunner(
         var diff = Reconciler.Diff(planned, existing, scope, startOfToday, SourceGone(results));
         var plan = KeepBlocksOfIncompleteReads(diff, existing, results);
         HashSet<BlockTag> repeats = checkRepeats ? CheckRepeats(plan, existing.Count) : [];
+        plan = plan with { Create = plan.Create.Where(c => !_history.NotCreatedAgain.Contains(c.Tag)).ToList() };
         var plannedOutside = Reconciler.PlannedOutside(planned, scope);
         var found = await FindBlocksToMoveAsync(plan, existing, plannedOutside, now, ct);
         var creates = plan.Create.Count;
@@ -318,17 +319,29 @@ public sealed class PaddingRunner(
 
     private static bool DependsOnEveryCalendar(BlockTag tag) => tag.Side is BlockSide.DayFull or BlockSide.KeepFree;
 
+    // Stops when every block vanished from the reads. Adds each block to create that the last poll created again to the
+    // blocks not created again, and gives the other blocks to create that the last poll created.
     private HashSet<BlockTag> CheckRepeats(ReconcilePlan plan, int blocksSeen)
     {
         var collapsed = _history.BlocksSeenLastPoll >= Constants.ReadBackCollapseMinBlocks
             && blocksSeen == 0
             && plan.Create.Count >= Constants.ReadBackCollapseMinBlocks;
-        if (collapsed || plan.Create.Any(c => _history.RecreatedLastPoll.Contains(c.Tag)))
+        if (collapsed)
         {
             throw new PaddingConfigurationException(
                 "Blocks created on the last run were not found again; stopping to avoid duplicates.");
         }
-        var repeats = plan.Create.Select(c => c.Tag).Where(_history.CreatedLastPoll.Contains).ToHashSet();
+        foreach (var block in plan.Create.Where(c => _history.RecreatedLastPoll.Contains(c.Tag)))
+        {
+            if (_history.NotCreatedAgain.Add(block.Tag))
+            {
+                _logger.LogWarning(Constants.BlockNotCreatedAgainLog, block.Subject, block.Start);
+            }
+        }
+        var repeats = plan.Create
+            .Select(c => c.Tag)
+            .Where(t => _history.CreatedLastPoll.Contains(t) && !_history.NotCreatedAgain.Contains(t))
+            .ToHashSet();
         if (repeats.Count > 0)
         {
             _logger.LogWarning(

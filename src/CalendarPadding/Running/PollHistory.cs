@@ -14,6 +14,9 @@ public sealed class PollHistory
     // The number of blocks the last poll left on the work calendar.
     public int BlocksSeenLastPoll { get; set; }
 
+    // The tags of the blocks that are not created again because they went missing after being created twice.
+    public HashSet<BlockTag> NotCreatedAgain { get; } = [];
+
     // The number of fresh incomplete reads in a row of each calendar.
     public Dictionary<string, int> IncompleteReadsInARow { get; } = new(StringComparer.Ordinal);
 }

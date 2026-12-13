@@ -607,7 +607,7 @@ public sealed class PaddingRunnerTests
     }
 
     [Fact]
-    public async Task RunPoll_CreatedBlocksNeverFoundAgain_StopsOnSecondRepeat()
+    public async Task RunPoll_CreatedBlocksNeverFoundAgain_StopsCreatingThemOnSecondRepeat()
     {
         var work = new FakeWorkCalendar();
         work.Add(Gym());
@@ -618,15 +618,43 @@ public sealed class PaddingRunnerTests
 
         var second = await runner.RunPollAsync(CancellationToken.None);
         work.Calls.Clear();
-        var third = await Assert.ThrowsAsync<PaddingConfigurationException>(() => runner.RunPollAsync(CancellationToken.None));
-        var fourth = await Assert.ThrowsAsync<PaddingConfigurationException>(() => runner.RunPollAsync(CancellationToken.None));
+        var third = await runner.RunPollAsync(CancellationToken.None);
+        var fourth = await runner.RunPollAsync(CancellationToken.None);
 
         Assert.Equal(new RunResult(2, 0, 0, false, null), second);
         Assert.Contains(logger.Messages, m => m.Contains("2 blocks"));
-        Assert.Equal(RepeatMessage, third.Message);
-        Assert.Equal(RepeatMessage, fourth.Message);
+        Assert.Equal(new RunResult(0, 0, 0, false, null), third);
+        Assert.Equal(new RunResult(0, 0, 0, false, null), fourth);
+        Assert.Equal(2, logger.Warnings.Count(m => m.Contains("not created again")));
         Assert.Empty(work.Calls);
         Assert.Equal(4, work.Events.Count(e => e.Tag is not null));
+    }
+
+    [Fact]
+    public async Task RunPoll_BlockDeletedTwice_IsNotCreatedAgainAndOtherBlocksStillChange()
+    {
+        var work = new FakeWorkCalendar();
+        work.Add(Gym());
+        var logger = new CapturingLogger<PaddingRunner>();
+        var runner = new PaddingRunner(work, [], Settings(), Clock, logger, new StringWriter());
+        await runner.RunPollAsync(CancellationToken.None);
+        work.Remove(work.Events.First(e => e.Tag?.Side == BlockSide.Before).Id);
+        await runner.RunPollAsync(CancellationToken.None);
+        work.Remove(work.Events.First(e => e.Tag?.Side == BlockSide.Before).Id);
+        work.Calls.Clear();
+
+        var third = await runner.RunPollAsync(CancellationToken.None);
+        work.Add(Gym("gym2", "2026-12-09 18:00", "2026-12-09 19:00"));
+        var fourth = await runner.RunPollAsync(CancellationToken.None);
+        var fifth = await runner.RunPollAsync(CancellationToken.None);
+
+        Assert.Equal(new RunResult(0, 0, 0, false, null), third);
+        Assert.Equal(new RunResult(2, 0, 0, false, null), fourth);
+        Assert.Equal(new RunResult(0, 0, 0, false, null), fifth);
+        Assert.Single(logger.Warnings, m => m.Contains("not created again"));
+        Assert.DoesNotContain(work.Events, e => e.Tag == BlockTag.For("work", "gym", BlockSide.Before));
+        Assert.Contains(work.Events, e => e.Tag == BlockTag.For("work", "gym", BlockSide.After));
+        Assert.DoesNotContain(logger.Messages, m => m.Contains("Gym"));
     }
 
     [Fact]
