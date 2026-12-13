@@ -155,7 +155,7 @@ public static class SettingsLoader
         var rules = new List<PaddingRule>();
         for (var i = 0; i < (dto.Rules?.Count ?? 0); i++)
         {
-            var rule = dto.Rules![i];
+            var rule = dto.Rules![i] ?? new RuleDto();
             var name = $"rules[{i}]";
             CheckMatcher(name, rule.TitleContains, rule.CategoryEquals, rule.LocationContains, rule.Meetings, errors);
 
@@ -174,7 +174,7 @@ public static class SettingsLoader
 
         var calendars = new List<ExtraCalendarSettings>();
         var seenKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { Constants.WorkCalendarKey };
-        foreach (var calendar in dto.ExtraCalendars ?? [])
+        foreach (var calendar in (dto.ExtraCalendars ?? []).Select(c => c ?? new ExtraCalendarDto()))
         {
             var key = calendar.Key ?? string.Empty;
             var name = $"extraCalendars '{key}'";
