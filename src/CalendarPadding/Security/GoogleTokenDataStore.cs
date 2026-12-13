@@ -87,6 +87,7 @@ public sealed class GoogleTokenDataStore(string directory, Func<string, ITokenSt
         }
     }
 
+    // Deletes every saved Google sign-in in the folder and keeps the saved Google client secret.
     public void Clear()
     {
         if (!Directory.Exists(directory))
@@ -96,6 +97,7 @@ public sealed class GoogleTokenDataStore(string directory, Func<string, ITokenSt
         var items = Directory.GetFiles(directory, Constants.GoogleTokenFilePrefix + Constants.AnyFileNamePattern)
             .Where(file => Path.GetExtension(file) is Constants.TokenFileExtension or Constants.ProtectedTokenFileExtension)
             .Select(file => Path.GetFileNameWithoutExtension(file))
+            .Where(item => item != Constants.GoogleClientSecretItem)
             .Distinct(StringComparer.Ordinal)
             .ToList();
         foreach (var item in items)

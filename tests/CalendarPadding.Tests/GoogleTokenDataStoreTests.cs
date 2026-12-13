@@ -188,4 +188,18 @@ public sealed class GoogleTokenDataStoreTests : IDisposable
 
         Assert.Equal([other], Directory.GetFiles(_dir));
     }
+
+    [Fact]
+    public void DataStore_Clear_KeepsTheGoogleClientSecret()
+    {
+        var key = RandomNumberGenerator.GetBytes(32);
+        var store = KeyStore(key);
+        store.Save("user-a", new GoogleToken { AccessToken = "a" });
+        var secret = Path.Combine(_dir, Constants.GoogleClientSecretItem + ".bin");
+        new EncryptedFileStore(secret, key).Write([1, 2, 3]);
+
+        store.Clear();
+
+        Assert.Equal([secret], Directory.GetFiles(_dir));
+    }
 }
