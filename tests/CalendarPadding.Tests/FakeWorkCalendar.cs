@@ -26,6 +26,9 @@ public sealed class FakeWorkCalendar : IWorkCalendar
 
     public bool Incomplete { get; set; }
 
+    // True to create blocks without the owner stamp, the way a create whose stamp failed leaves them.
+    public bool StampFails { get; set; }
+
     public void Add(CalendarEvent e) => _events.Add(e);
 
     public void Remove(string id) => _events.RemoveAll(e => e.Id == id);
@@ -54,15 +57,27 @@ public sealed class FakeWorkCalendar : IWorkCalendar
     {
         var id = "block" + _nextId++;
         Calls.Add("create " + id);
-        _events.Add(new CalendarEvent(Key, id, block.Start, block.End, false, ShowAs.Busy, block.Subject, [], null, block.Tag));
+        _events.Add(new CalendarEvent(
+            Key, id, block.Start, block.End, false, ShowAs.Busy, block.Subject, [Constants.DefaultBlockCategory], null, block.Tag,
+            OwnerId: StampFails ? null : id));
         return Task.CompletedTask;
     }
 
     public Task UpdateBlockAsync(string eventId, PlannedBlock block, CancellationToken ct)
     {
         Calls.Add("update " + eventId);
+        var old = _events.First(e => e.Id == eventId);
         _events.RemoveAll(e => e.Id == eventId);
-        _events.Add(new CalendarEvent(Key, eventId, block.Start, block.End, false, ShowAs.Busy, block.Subject, [], null, block.Tag));
+        _events.Add(old with { Start = block.Start, End = block.End, ShowAs = ShowAs.Busy, Title = block.Subject, Tag = block.Tag });
+        return Task.CompletedTask;
+    }
+
+    public Task MarkOwnAsync(string eventId, CancellationToken ct)
+    {
+        Calls.Add("mark " + eventId);
+        var old = _events.First(e => e.Id == eventId);
+        _events.RemoveAll(e => e.Id == eventId);
+        _events.Add(old with { OwnerId = eventId });
         return Task.CompletedTask;
     }
 

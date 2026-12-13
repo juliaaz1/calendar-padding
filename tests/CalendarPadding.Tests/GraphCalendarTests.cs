@@ -95,7 +95,7 @@ public sealed class GraphCalendarTests
         Assert.Contains("startDateTime=2026-12-07T00:00:00Z&", query);
         Assert.Contains("endDateTime=2026-12-14T00:00:00Z&", query);
         Assert.Contains("$select=id,subject,start,end,isAllDay,showAs,categories,location,isCancelled,isOrganizer,attendees", query);
-        Assert.Contains("$expand=singleValueExtendedProperties($filter=id eq 'String {870f3d85-0131-4c7e-b771-007c768861ae} Name CalendarPaddingBlock')", query);
+        Assert.Contains("$expand=singleValueExtendedProperties($filter=id eq 'String {870f3d85-0131-4c7e-b771-007c768861ae} Name CalendarPaddingBlock' or id eq 'String {870f3d85-0131-4c7e-b771-007c768861ae} Name CalendarPaddingOwner')", query);
         Assert.Contains("$top=200", query);
     }
 
@@ -118,7 +118,7 @@ public sealed class GraphCalendarTests
         Assert.Contains(
             "$filter=singleValueExtendedProperties/Any(ep: ep/id eq 'String {870f3d85-0131-4c7e-b771-007c768861ae} Name CalendarPaddingBlock' and ep/value eq 'v1|before|work|evt-1')&",
             query);
-        Assert.Contains("$expand=singleValueExtendedProperties($filter=id eq 'String {870f3d85-0131-4c7e-b771-007c768861ae} Name CalendarPaddingBlock')", query);
+        Assert.Contains("$expand=singleValueExtendedProperties($filter=id eq 'String {870f3d85-0131-4c7e-b771-007c768861ae} Name CalendarPaddingBlock' or id eq 'String {870f3d85-0131-4c7e-b771-007c768861ae} Name CalendarPaddingOwner')", query);
         Assert.Contains("$top=200", query);
         Assert.Contains("skiptoken=page2", handler.Requests[1].Url.Query);
     }
@@ -163,6 +163,84 @@ public sealed class GraphCalendarTests
         Assert.Equal(Constants.BlockPropertyId, property.GetProperty("id").GetString());
         Assert.Equal("v1|before|work|evt-1", property.GetProperty("value").GetString());
         Assert.False(root.TryGetProperty("attendees", out _));
+    }
+
+    private const string OwnerPropertyJson =
+        """{"id":"String {870f3d85-0131-4c7e-b771-007c768861ae} Name CalendarPaddingOwner","value":"AAMk/new="}""";
+
+    [Fact]
+    public async Task CreateBlockAsync_StampsTheNewEventWithItsOwnId()
+    {
+        var (calendar, handler) = Create(respond: (request, _) =>
+            request.Method == HttpMethod.Post ? FakeResponse.Ok("""{"id":"AAMk/new="}""") : FakeResponse.NoContent());
+
+        await calendar.CreateBlockAsync(Block(), CancellationToken.None);
+
+        Assert.Equal([HttpMethod.Post, HttpMethod.Patch], handler.Requests.Select(r => r.Method));
+        var stamp = handler.Requests[1];
+        Assert.Equal("https://graph.microsoft.com/v1.0/me/events/AAMk%2Fnew%3D", stamp.Url.AbsoluteUri);
+        Assert.Equal("""{"singleValueExtendedProperties":[""" + OwnerPropertyJson + "]}", stamp.Body);
+        Assert.All(handler.Requests, r => Assert.Contains("IdType=\"ImmutableId\"", string.Join(",", r.Headers["Prefer"])));
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.InternalServerError)]
+    [InlineData(HttpStatusCode.NotFound)]
+    [InlineData(HttpStatusCode.BadRequest)]
+    public async Task CreateBlockAsync_StampFails_StillSucceeds(HttpStatusCode status)
+    {
+        var (calendar, handler) = Create(respond: (request, _) =>
+            request.Method == HttpMethod.Post ? FakeResponse.Ok("""{"id":"new-1"}""") : new FakeResponse(status, "{}"));
+
+        await calendar.CreateBlockAsync(Block(), CancellationToken.None);
+
+        Assert.Equal([HttpMethod.Post, HttpMethod.Patch], handler.Requests.Select(r => r.Method));
+    }
+
+    [Fact]
+    public async Task CreateBlockAsync_ReplyWithoutId_SendsNoStamp()
+    {
+        var (calendar, handler) = Create();
+
+        await calendar.CreateBlockAsync(Block(), CancellationToken.None);
+
+        Assert.Equal(HttpMethod.Post, Assert.Single(handler.Requests).Method);
+    }
+
+    [Fact]
+    public async Task MarkOwnAsync_PatchesOnlyTheOwnerProperty()
+    {
+        var (calendar, handler) = Create();
+
+        await calendar.MarkOwnAsync("AAMk/new=", CancellationToken.None);
+
+        var request = Assert.Single(handler.Requests);
+        Assert.Equal(HttpMethod.Patch, request.Method);
+        Assert.Equal("https://graph.microsoft.com/v1.0/me/events/AAMk%2Fnew%3D", request.Url.AbsoluteUri);
+        Assert.Equal("""{"singleValueExtendedProperties":[""" + OwnerPropertyJson + "]}", request.Body);
+        Assert.Contains("IdType=\"ImmutableId\"", string.Join(",", request.Headers["Prefer"]));
+    }
+
+    [Fact]
+    public async Task MarkOwnAsync_AlreadyDeleted_Succeeds()
+    {
+        var (calendar, handler) = Create(respond: (_, _) => new FakeResponse(
+            HttpStatusCode.NotFound,
+            """{"error":{"code":"ErrorItemNotFound","message":"The specified object was not found in the store."}}"""));
+
+        await calendar.MarkOwnAsync("blk-1", CancellationToken.None);
+
+        Assert.Single(handler.Requests);
+    }
+
+    [Fact]
+    public async Task UpdateBlockAsync_SendsImmutableIdPreference()
+    {
+        var (calendar, handler) = Create();
+
+        await calendar.UpdateBlockAsync("blk-1", Block(), CancellationToken.None);
+
+        Assert.Contains("IdType=\"ImmutableId\"", string.Join(",", Assert.Single(handler.Requests).Headers["Prefer"]));
     }
 
     [Fact]
@@ -246,6 +324,7 @@ public sealed class GraphCalendarTests
         await Assert.ThrowsAsync<InvalidOperationException>(() => calendar.CreateBlockAsync(Block(), CancellationToken.None));
         await Assert.ThrowsAsync<InvalidOperationException>(() => calendar.UpdateBlockAsync("x", Block(), CancellationToken.None));
         await Assert.ThrowsAsync<InvalidOperationException>(() => calendar.DeleteBlockAsync("x", CancellationToken.None));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => calendar.MarkOwnAsync("x", CancellationToken.None));
         Assert.Empty(handler.Requests);
     }
 
@@ -261,7 +340,7 @@ public sealed class GraphCalendarTests
 
         Assert.Equal(
             "https://graph.microsoft.com/v1.0/me/calendarView?endDateTime=2026-12-14T00%3A00%3A00Z&startDateTime=2026-12-07T00%3A00%3A00Z"
-            + "&$expand=singleValueExtendedProperties%28%24filter%3Did%20eq%20%27String%20%7B870f3d85-0131-4c7e-b771-007c768861ae%7D%20Name%20CalendarPaddingBlock%27%29"
+            + "&$expand=singleValueExtendedProperties%28%24filter%3Did%20eq%20%27String%20%7B870f3d85-0131-4c7e-b771-007c768861ae%7D%20Name%20CalendarPaddingBlock%27%20or%20id%20eq%20%27String%20%7B870f3d85-0131-4c7e-b771-007c768861ae%7D%20Name%20CalendarPaddingOwner%27%29"
             + "&$select=id%2Csubject%2Cstart%2Cend%2CisAllDay%2CshowAs%2Ccategories%2Clocation%2CisCancelled%2CisOrganizer%2Cattendees&$top=200",
             handler.Requests[0].Url.AbsoluteUri);
         Assert.Equal(

@@ -58,6 +58,7 @@ public sealed record BlockTag(string SourceCalendarKey, string SourceIdHash, Blo
     }
 }
 
+// OwnerId is the event ID stamped on a block by the app that created it, or null when it has none.
 public sealed record CalendarEvent(
     string CalendarKey,
     string Id,
@@ -69,7 +70,8 @@ public sealed record CalendarEvent(
     IReadOnlyList<string> Categories,
     string? Location,
     BlockTag? Tag,
-    bool IsMeeting = false);
+    bool IsMeeting = false,
+    string? OwnerId = null);
 
 public sealed record Padding(int BeforeMinutes, int AfterMinutes, string BeforeLabel, string AfterLabel);
 

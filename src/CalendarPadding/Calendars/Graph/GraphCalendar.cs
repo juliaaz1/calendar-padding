@@ -11,6 +11,7 @@ namespace CalendarPadding.Calendars.Graph;
 public sealed class GraphCalendar : IWorkCalendar
 {
     private static readonly string[] ReadPreferences = [Constants.GraphPreferUtc, Constants.GraphPreferImmutableId];
+    private static readonly string[] WritePreferences = [Constants.GraphPreferImmutableId];
 
     private readonly GraphClient _client;
     private readonly PaddingSettings _settings;
@@ -167,9 +168,51 @@ public sealed class GraphCalendar : IWorkCalendar
             Start = ToGraphTime(block.Start),
             Subject = block.Subject
         };
-        await _client.PostAsync(Constants.GraphEventsPath, body, GraphJsonContext.Default.NewBlockBody, ct);
+        var created = await _client.PostAsync(
+            Constants.GraphEventsPath, body, GraphJsonContext.Default.NewBlockBody, WritePreferences, ct);
         _logger.LogInformation("Created block {Subject} at {Start}", block.Subject, block.Start);
+        if (created?.Id is not { Length: > 0 } id)
+        {
+            _logger.LogWarning(Constants.OwnerStampFailedLog, block.Subject, block.Start, Constants.OwnerStampNoId);
+            return;
+        }
+        try
+        {
+            await StampOwnerAsync(id, ct);
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            _logger.LogWarning(Constants.OwnerStampFailedLog, block.Subject, block.Start, ErrorText.Describe(ex));
+        }
     }
+
+    // Stamps the block with its own ID as its owner.
+    public async Task MarkOwnAsync(string eventId, CancellationToken ct)
+    {
+        EnsureWritable();
+        try
+        {
+            await StampOwnerAsync(eventId, ct);
+        }
+        catch (ODataError ex) when (ex.ResponseStatusCode == (int)HttpStatusCode.NotFound)
+        {
+            _logger.LogInformation("A block in {Calendar} was deleted before it could be marked", Key);
+        }
+    }
+
+    private Task StampOwnerAsync(string eventId, CancellationToken ct) =>
+        _client.PatchAsync(
+            EventPath(eventId),
+            new OwnerStampBody
+            {
+                SingleValueExtendedProperties =
+                [
+                    new SingleValueLegacyExtendedProperty { Id = Constants.OwnerPropertyId, Value = eventId }
+                ]
+            },
+            GraphJsonContext.Default.OwnerStampBody,
+            WritePreferences,
+            ct);
 
     public async Task UpdateBlockAsync(string eventId, PlannedBlock block, CancellationToken ct)
     {
@@ -183,7 +226,7 @@ public sealed class GraphCalendar : IWorkCalendar
         };
         try
         {
-            await _client.PatchAsync(EventPath(eventId), body, GraphJsonContext.Default.BlockChangeBody, ct);
+            await _client.PatchAsync(EventPath(eventId), body, GraphJsonContext.Default.BlockChangeBody, WritePreferences, ct);
         }
         catch (ODataError ex) when (ex.ResponseStatusCode == (int)HttpStatusCode.NotFound)
         {

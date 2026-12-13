@@ -36,7 +36,8 @@ public static class GraphEventMapper
             e.Categories?.ToList() ?? [],
             e.Location?.DisplayName,
             ReadTag(e),
-            IsMeeting(e));
+            IsMeeting(e),
+            Property(e, Constants.OwnerPropertyId));
     }
 
     private static ShowAs MapShowAs(FreeBusyStatus? status) => status switch
@@ -55,10 +56,11 @@ public static class GraphEventMapper
         {
             return null;
         }
-        var property = e.SingleValueExtendedProperties?.FirstOrDefault(p =>
-            string.Equals(p.Id, Constants.BlockPropertyId, StringComparison.OrdinalIgnoreCase));
-        return BlockTag.TryParse(property?.Value);
+        return BlockTag.TryParse(Property(e, Constants.BlockPropertyId));
     }
+
+    private static string? Property(Event e, string id) =>
+        e.SingleValueExtendedProperties?.FirstOrDefault(p => string.Equals(p.Id, id, StringComparison.OrdinalIgnoreCase))?.Value;
 
     private static bool IsMeeting(Event e) =>
         e.IsOrganizer == false || e.Attendees?.Any(a => a.Type != AttendeeType.Resource) == true;

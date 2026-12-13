@@ -97,6 +97,22 @@ public sealed class GraphEventMapperTests
         Assert.Equal(new BlockTag("work", "src-9", BlockSide.After), tag);
     }
 
+    [Fact]
+    public void Map_OwnerProperty_IsRead()
+    {
+        var e = Timed();
+        e.SingleValueExtendedProperties =
+        [
+            new SingleValueLegacyExtendedProperty { Id = Constants.BlockPropertyId, Value = "v1|after|work|src-9" },
+            new SingleValueLegacyExtendedProperty { Id = Constants.OwnerPropertyId.ToLowerInvariant(), Value = "e1" }
+        ];
+
+        var mapped = GraphEventMapper.Map(e, "work", Chicago)!;
+
+        Assert.Equal("e1", mapped.OwnerId);
+        Assert.Null(GraphEventMapper.Map(Timed(), "work", Chicago)!.OwnerId);
+    }
+
     [Theory]
     [InlineData(true, true)]
     [InlineData(null, true)]

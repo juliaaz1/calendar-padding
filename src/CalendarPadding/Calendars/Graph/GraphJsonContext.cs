@@ -22,6 +22,7 @@ namespace CalendarPadding.Calendars.Graph;
 [JsonSerializable(typeof(SingleValueLegacyExtendedProperty))]
 [JsonSerializable(typeof(NewBlockBody))]
 [JsonSerializable(typeof(BlockChangeBody))]
+[JsonSerializable(typeof(OwnerStampBody))]
 [JsonSerializable(typeof(ODataErrorBody))]
 [JsonSerializable(typeof(MainError))]
 internal sealed partial class GraphJsonContext : JsonSerializerContext;

@@ -117,7 +117,12 @@ public static class Constants
 
     public const string BlockPropertyId = "String {870f3d85-0131-4c7e-b771-007c768861ae} Name CalendarPaddingBlock";
     public const string GraphSelect = "id,subject,start,end,isAllDay,showAs,categories,location,isCancelled,isOrganizer,attendees";
-    public const string GraphExpandBlockProperty = "singleValueExtendedProperties($filter=id eq '" + BlockPropertyId + "')";
+    public const string OwnerPropertyId = "String {870f3d85-0131-4c7e-b771-007c768861ae} Name CalendarPaddingOwner";
+    public const string GraphExpandBlockProperty =
+        "singleValueExtendedProperties($filter=id eq '" + BlockPropertyId + "' or id eq '" + OwnerPropertyId + "')";
+    public const string OwnerStampFailedLog =
+        "Block {Subject} at {Start} was created but not marked as this app's own. The next run marks it: {Reason}";
+    public const string OwnerStampNoId = "the reply had no event ID";
     public const string GraphPreferHeader = "Prefer";
     public const string GraphPreferUtc = "outlook.timezone=\"UTC\"";
     public const string GraphPreferImmutableId = "IdType=\"ImmutableId\"";

@@ -1273,7 +1273,7 @@ public sealed class PaddingRunnerTests
         };
 
     private static CalendarEvent Block(string id, string start, string end, string sourceId, BlockSide side = BlockSide.Before, string calendar = "work") =>
-        Event(id, start, end, side == BlockSide.Mirror ? "Busy" : "Travel", tag: BlockTag.For(calendar, sourceId, side));
+        Event(id, start, end, side == BlockSide.Mirror ? "Busy" : "Travel", tag: BlockTag.For(calendar, sourceId, side)) with { OwnerId = id };
 
     private static PaddingRunner BeforeOnlyRunner(FakeWorkCalendar work, params ICalendarReader[] extras) =>
         new(work, extras, BeforeOnly(), Clock, NullLogger<PaddingRunner>.Instance, new StringWriter());
@@ -1583,5 +1583,136 @@ public sealed class PaddingRunnerTests
         var result = await runner.RunOnceAsync(false, CancellationToken.None);
 
         Assert.Equal(new RunResult(Constants.TagLookupLimit + 1, 0, 0, false, null), result);
+    }
+
+    [Fact]
+    public async Task RunOnce_BlockTurnedIntoAMeeting_IsNeverWritten()
+    {
+        var work = new FakeWorkCalendar();
+        work.Add(Block("meeting", "2026-12-08 17:30", "2026-12-08 18:00", "gym") with { IsMeeting = true });
+        work.Add(Gym(start: "2026-12-09 18:00", end: "2026-12-09 19:00"));
+        var runner = BeforeOnlyRunner(work);
+
+        var moved = await runner.RunOnceAsync(false, CancellationToken.None);
+        work.Remove("gym");
+        var gone = await runner.RunOnceAsync(false, CancellationToken.None);
+
+        Assert.Equal(new RunResult(1, 0, 0, false, null), moved);
+        Assert.Equal(new RunResult(0, 0, 1, false, null), gone);
+        Assert.Equal(["create block1", "delete block1"], work.Calls);
+        Assert.Contains(work.Events, e => e.Id == "meeting" && e.Start == Local("2026-12-08 17:30"));
+    }
+
+    [Fact]
+    public async Task RunOnce_RetitledCopyOfABlock_IsLeftAlone()
+    {
+        var work = new FakeWorkCalendar();
+        work.Add(Gym());
+        work.Add(Block("b-block", "2026-12-08 17:30", "2026-12-08 18:00", "gym"));
+        work.Add(Block("a-copy", "2026-12-10 15:00", "2026-12-10 15:30", "gym") with { Title = "Dentist", OwnerId = "b-block" });
+        var runner = BeforeOnlyRunner(work);
+
+        var result = await runner.RunOnceAsync(false, CancellationToken.None);
+        work.Remove("gym");
+        var gone = await runner.RunOnceAsync(false, CancellationToken.None);
+
+        Assert.Equal(new RunResult(0, 0, 0, false, null), result);
+        Assert.Equal(new RunResult(0, 0, 1, false, null), gone);
+        Assert.Equal(["delete b-block"], work.Calls);
+        Assert.Contains(work.Events, e => e.Id == "a-copy" && e.Title == "Dentist" && e.Start == Local("2026-12-10 15:00"));
+    }
+
+    [Fact]
+    public async Task RunOnce_CopyOfABlockFarOutOfScope_IsNotMovedInsteadOfCreating()
+    {
+        var work = new FakeWorkCalendar();
+        work.Add(Gym());
+        work.Add(Block("copy", "2026-08-03 15:00", "2026-08-03 15:30", "gym") with { Title = "Dentist", OwnerId = "deleted-block" });
+
+        var result = await BeforeOnlyRunner(work).RunOnceAsync(false, CancellationToken.None);
+
+        Assert.Equal(new RunResult(1, 0, 0, false, null), result);
+        Assert.Equal(["create block1"], work.Calls);
+        Assert.Contains(work.Events, e => e.Id == "copy" && e.Start == Local("2026-08-03 15:00"));
+    }
+
+    [Fact]
+    public async Task RemoveAll_LeavesTaggedMeetingsAndCopies()
+    {
+        var work = new FakeWorkCalendar();
+        work.Add(Gym());
+        var runner = BeforeOnlyRunner(work);
+        await runner.RunOnceAsync(false, CancellationToken.None);
+        work.Add(Block("meeting", "2026-12-09 17:30", "2026-12-09 18:00", "gym2") with { IsMeeting = true });
+        work.Add(Block("copy", "2026-12-10 15:00", "2026-12-10 15:30", "gym") with { Title = "Dentist", OwnerId = "block1" });
+        work.Calls.Clear();
+
+        var dryRun = await runner.RemoveAllAsync(true, CancellationToken.None);
+        var result = await runner.RemoveAllAsync(false, CancellationToken.None);
+
+        Assert.Equal(1, dryRun.Deleted);
+        Assert.Equal(1, result.Deleted);
+        Assert.Equal(["delete block1"], work.Calls);
+        Assert.Equal(["copy", "gym", "meeting"], work.Events.Select(e => e.Id).Order());
+    }
+
+    [Fact]
+    public async Task RunOnce_BlockWithoutOwnerStamp_IsKeptAndStampedOnce()
+    {
+        var work = new FakeWorkCalendar();
+        work.Add(Gym());
+        work.Add(Block("old", "2026-12-08 17:30", "2026-12-08 18:00", "gym") with
+        {
+            OwnerId = null, Categories = [Constants.DefaultBlockCategory]
+        });
+        var runner = BeforeOnlyRunner(work);
+
+        var dryRun = await runner.RunOnceAsync(true, CancellationToken.None);
+        var result = await runner.RunOnceAsync(false, CancellationToken.None);
+        var again = await runner.RunOnceAsync(false, CancellationToken.None);
+
+        Assert.Equal(new RunResult(0, 0, 0, false, null), dryRun);
+        Assert.Equal(new RunResult(0, 0, 0, false, null), result);
+        Assert.Equal(new RunResult(0, 0, 0, false, null), again);
+        Assert.Equal(["mark old"], work.Calls);
+        Assert.Equal("old", work.Events.Single(e => e.Tag is not null).OwnerId);
+    }
+
+    [Theory]
+    [InlineData("Dentist", Constants.DefaultBlockCategory)]
+    [InlineData("Travel", "Personal")]
+    public async Task RunOnce_TaggedEventWithoutOwnerStampThatDoesNotLookLikeABlock_IsLeftAlone(string title, string category)
+    {
+        var work = new FakeWorkCalendar();
+        work.Add(Gym());
+        work.Add(Block("copy", "2026-12-10 15:00", "2026-12-10 15:30", "gym") with
+        {
+            OwnerId = null, Title = title, Categories = [category]
+        });
+
+        var result = await BeforeOnlyRunner(work).RunOnceAsync(false, CancellationToken.None);
+
+        Assert.Equal(["create block1"], work.Calls);
+        Assert.Equal(1, result.Created);
+        Assert.Contains(work.Events, e => e.Id == "copy" && e.Title == title);
+    }
+
+    [Fact]
+    public async Task RunPoll_CreateWhoseOwnerStampFailed_IsStampedNotCreatedAgain()
+    {
+        var work = new FakeWorkCalendar { StampFails = true };
+        work.Add(Gym());
+        var runner = BeforeOnlyRunner(work);
+
+        var first = await runner.RunPollAsync(CancellationToken.None);
+        work.StampFails = false;
+        var second = await runner.RunPollAsync(CancellationToken.None);
+        var third = await runner.RunPollAsync(CancellationToken.None);
+
+        Assert.Equal(new RunResult(1, 0, 0, false, null), first);
+        Assert.Equal(new RunResult(0, 0, 0, false, null), second);
+        Assert.Equal(new RunResult(0, 0, 0, false, null), third);
+        Assert.Equal(["create block1", "mark block1"], work.Calls);
+        Assert.Single(work.Events, e => e.Tag is not null);
     }
 }

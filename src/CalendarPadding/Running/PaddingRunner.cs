@@ -71,8 +71,8 @@ public sealed class PaddingRunner(
             return Skip($"Calendar '{work.Key}' was not read completely");
         }
 
-        var workEvents = workRead.Events!;
-        CheckBlocksKeepTheirTag(workEvents);
+        CheckBlocksKeepTheirTag(workRead.Events!);
+        var workEvents = OwnTagsOnly(workRead.Events!);
         var existing = ExistingBlocks(workEvents);
         var blocksBySpan = existing.ToLookup(b => new Span(b.Start, b.End));
         var all = new List<CalendarEvent>(workEvents);
@@ -119,6 +119,10 @@ public sealed class PaddingRunner(
             foreach (var u in plan.Update)
             {
                 await work.UpdateBlockAsync(u.EventId, u.Block, ct);
+            }
+            foreach (var id in KeptWithoutOwner(existing.Concat(found), plan))
+            {
+                await work.MarkOwnAsync(id, ct);
             }
             var created = new HashSet<BlockTag>();
             var completed = false;
@@ -390,13 +394,32 @@ public sealed class PaddingRunner(
         return new RunResult(0, 0, 0, true, reason, calendarErrors);
     }
 
-    private static List<ExistingBlock> ExistingBlocks(IReadOnlyList<CalendarEvent> events) =>
+    // This app's own blocks among events.
+    private List<ExistingBlock> ExistingBlocks(IReadOnlyList<CalendarEvent> events) =>
         events
-            .Where(e => e.Tag is not null)
+            .Where(e => BlockPlanner.IsOwnBlock(e, settings))
             .GroupBy(e => e.Id, StringComparer.Ordinal)
             .Select(g => g.First())
-            .Select(e => new ExistingBlock(e.Id, e.Tag!, e.Start, e.End, e.Title ?? string.Empty, e.ShowAs))
+            .Select(e => new ExistingBlock(e.Id, e.Tag!, e.Start, e.End, e.Title ?? string.Empty, e.ShowAs)
+            {
+                NeedsOwner = e.OwnerId is null
+            })
             .ToList();
+
+    // The events with the tag removed from each tagged event that is not this app's own block.
+    private List<CalendarEvent> OwnTagsOnly(IReadOnlyList<CalendarEvent> events) =>
+        events.Select(e => e.Tag is null || BlockPlanner.IsOwnBlock(e, settings) ? e : e with { Tag = null }).ToList();
+
+    // The IDs of the blocks without an owner stamp that the plan does not delete.
+    private static List<string> KeptWithoutOwner(IEnumerable<ExistingBlock> blocks, ReconcilePlan plan)
+    {
+        var deleted = plan.Delete.ToHashSet(StringComparer.Ordinal);
+        return blocks
+            .Where(b => b.NeedsOwner && !deleted.Contains(b.EventId))
+            .Select(b => b.EventId)
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+    }
 
     private void WriteLine(string action, string subject, Instant start, Instant end)
     {

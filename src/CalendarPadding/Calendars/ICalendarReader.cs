@@ -21,6 +21,9 @@ public interface IWorkCalendar : ICalendarReader
 
     Task DeleteBlockAsync(string eventId, CancellationToken ct);
 
+    // Stamps the block with its own ID as its owner.
+    Task MarkOwnAsync(string eventId, CancellationToken ct);
+
     // The blocks with this tag that overlap window. Complete is false when some of them could not be read.
     Task<CalendarRead> FindBlocksAsync(BlockTag tag, Interval window, CancellationToken ct);
 }
