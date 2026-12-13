@@ -17,6 +17,7 @@ public sealed record RunResult(
 }
 
 // skippedCalendars are the keys of extra calendars that are in the settings but have no reader, such as one not signed in.
+// history holds what earlier polls left; the runner starts a new one when it is null.
 public sealed class PaddingRunner(
     IWorkCalendar work,
     IReadOnlyList<ICalendarReader> extras,
@@ -24,7 +25,8 @@ public sealed class PaddingRunner(
     IClock clock,
     ILogger<PaddingRunner> logger,
     TextWriter output,
-    IReadOnlyCollection<string>? skippedCalendars = null) : IServiceRunner
+    IReadOnlyCollection<string>? skippedCalendars = null,
+    PollHistory? history = null) : IServiceRunner
 {
     private static readonly Duration ReadMargin = Duration.FromDays(1);
     private static readonly Duration RemoveAllPast = Duration.FromDays(400);
@@ -33,12 +35,8 @@ public sealed class PaddingRunner(
     private readonly ILogger<PaddingRunner> _logger = logger;
     private readonly LocalDateTimePattern _linePattern = LocalDateTimePattern.CreateWithInvariantCulture(Constants.DryRunDateTimeFormat);
     private readonly LocalTimePattern _timePattern = LocalTimePattern.CreateWithInvariantCulture(Constants.DryRunTimeFormat);
-    private readonly Dictionary<string, int> _incompleteReadsInARow = new(StringComparer.Ordinal);
+    private readonly PollHistory _history = history ?? new PollHistory();
     private readonly KeepFreeNoRoomLog _keepFreeNoRoomLog = new();
-
-    private IReadOnlySet<BlockTag> _createdLastPoll = new HashSet<BlockTag>();
-    private IReadOnlySet<BlockTag> _recreatedLastPoll = new HashSet<BlockTag>();
-    private int _blocksSeenLastPoll;
 
     // The reason of the last tag-lookup problem logged, or null after a lookup that worked.
     private string? _lookupProblem;
@@ -280,11 +278,11 @@ public sealed class PaddingRunner(
         {
             if (result.Complete)
             {
-                _incompleteReadsInARow.Remove(result.Key);
+                _history.IncompleteReadsInARow.Remove(result.Key);
             }
             else if (result.Fresh)
             {
-                _incompleteReadsInARow[result.Key] = _incompleteReadsInARow.GetValueOrDefault(result.Key) + 1;
+                _history.IncompleteReadsInARow[result.Key] = _history.IncompleteReadsInARow.GetValueOrDefault(result.Key) + 1;
             }
         }
         var notRead = results.Where(r => !r.Complete).Select(r => r.Key).ToList();
@@ -295,7 +293,7 @@ public sealed class PaddingRunner(
         }
         foreach (var key in notRead)
         {
-            var inARow = _incompleteReadsInARow.GetValueOrDefault(key);
+            var inARow = _history.IncompleteReadsInARow.GetValueOrDefault(key);
             if (inARow >= Constants.IncompleteReadErrorPolls)
             {
                 _logger.LogError(
@@ -322,15 +320,15 @@ public sealed class PaddingRunner(
 
     private HashSet<BlockTag> CheckRepeats(ReconcilePlan plan, int blocksSeen)
     {
-        var collapsed = _blocksSeenLastPoll >= Constants.ReadBackCollapseMinBlocks
+        var collapsed = _history.BlocksSeenLastPoll >= Constants.ReadBackCollapseMinBlocks
             && blocksSeen == 0
             && plan.Create.Count >= Constants.ReadBackCollapseMinBlocks;
-        if (collapsed || plan.Create.Any(c => _recreatedLastPoll.Contains(c.Tag)))
+        if (collapsed || plan.Create.Any(c => _history.RecreatedLastPoll.Contains(c.Tag)))
         {
             throw new PaddingConfigurationException(
                 "Blocks created on the last run were not found again; stopping to avoid duplicates.");
         }
-        var repeats = plan.Create.Select(c => c.Tag).Where(_createdLastPoll.Contains).ToHashSet();
+        var repeats = plan.Create.Select(c => c.Tag).Where(_history.CreatedLastPoll.Contains).ToHashSet();
         if (repeats.Count > 0)
         {
             _logger.LogWarning(
@@ -345,13 +343,13 @@ public sealed class PaddingRunner(
         var recreated = created.Where(repeats.Contains).ToHashSet();
         if (completed)
         {
-            _createdLastPoll = created;
-            _recreatedLastPoll = recreated;
-            _blocksSeenLastPoll = blocksSeen;
+            _history.CreatedLastPoll = created;
+            _history.RecreatedLastPoll = recreated;
+            _history.BlocksSeenLastPoll = blocksSeen;
             return;
         }
-        _createdLastPoll = _createdLastPoll.Union(created).ToHashSet();
-        _recreatedLastPoll = _recreatedLastPoll.Union(recreated).ToHashSet();
+        _history.CreatedLastPoll = _history.CreatedLastPoll.Union(created).ToHashSet();
+        _history.RecreatedLastPoll = _history.RecreatedLastPoll.Union(recreated).ToHashSet();
     }
 
     private void CheckBlocksKeepTheirTag(IReadOnlyList<CalendarEvent> workEvents)

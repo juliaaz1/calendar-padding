@@ -10,9 +10,9 @@ public interface IServiceRunner
     IReadOnlyList<string> NeedsSignIn => [];
 }
 
-// reportSettings is told why the saved settings are not in use, and null once they are.
+// reportSettings is told why the saved settings are not in use, and null once they are. build gets the same poll history each time.
 public sealed class ServiceLoop(
-    Func<PaddingSettings, IServiceRunner> build,
+    Func<PaddingSettings, PollHistory, IServiceRunner> build,
     Func<string, PaddingSettings> load,
     string settingsPath,
     ILogger logger,
@@ -20,6 +20,7 @@ public sealed class ServiceLoop(
     Func<PaddingSettings, string, bool>? isSignedIn = null,
     Action<string?>? reportSettings = null)
 {
+    private readonly PollHistory _history = new();
     private IServiceRunner? _runner;
     private PaddingSettings? _settings;
     private string _failedRecheck = string.Empty;
@@ -59,7 +60,7 @@ public sealed class ServiceLoop(
 
     private void Apply(PaddingSettings settings)
     {
-        _runner = build(settings);
+        _runner = build(settings, _history);
         _settings = settings;
         _pollMinutes = settings.PollMinutes;
     }
