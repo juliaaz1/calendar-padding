@@ -180,7 +180,7 @@ public sealed class MicrosoftSignIn
     {
         public IReadOnlyCollection<string> AllowedHosts { get; } = [Constants.GraphHost];
 
-        public async Task<string> GetAuthorizationTokenAsync(Uri uri, CancellationToken ct = default)
+        public async Task<string> GetAuthorizationTokenAsync(Uri uri, bool forceRefresh = false, CancellationToken ct = default)
         {
             if (uri.Scheme != Uri.UriSchemeHttps
                 || !AllowedHosts.Contains(uri.Host, StringComparer.OrdinalIgnoreCase))
@@ -192,7 +192,7 @@ public sealed class MicrosoftSignIn
                 ?? throw Unusable(SignInFailure.Missing, null);
             try
             {
-                var result = await app.AcquireTokenSilent(scopes, account).ExecuteAsync(ct);
+                var result = await app.AcquireTokenSilent(scopes, account).WithForceRefresh(forceRefresh).ExecuteAsync(ct);
                 return result.AccessToken;
             }
             catch (MsalUiRequiredException ex)

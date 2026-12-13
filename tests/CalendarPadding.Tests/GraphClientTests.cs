@@ -20,7 +20,7 @@ public sealed class GraphClientTests
     {
         public IReadOnlyCollection<string> AllowedHosts { get; } = ["graph.microsoft.com"];
 
-        public Task<string> GetAuthorizationTokenAsync(Uri uri, CancellationToken ct = default) =>
+        public Task<string> GetAuthorizationTokenAsync(Uri uri, bool forceRefresh = false, CancellationToken ct = default) =>
             Task.FromResult(token?.Invoke(uri) ?? "test-token");
     }
 
@@ -107,6 +107,74 @@ public sealed class GraphClientTests
 
         Assert.Equal("Run: sign-in work", ex.Message);
         Assert.Empty(handler.Requests);
+    }
+
+    private sealed class RefreshingTokenProvider : IAccessTokenProvider
+    {
+        public int Refreshes { get; private set; }
+
+        public IReadOnlyCollection<string> AllowedHosts { get; } = ["graph.microsoft.com"];
+
+        public Task<string> GetAuthorizationTokenAsync(Uri uri, bool forceRefresh = false, CancellationToken ct = default)
+        {
+            if (forceRefresh)
+            {
+                Refreshes++;
+            }
+            return Task.FromResult(Refreshes == 0 ? "cached-token" : $"fresh-token-{Refreshes}");
+        }
+    }
+
+    private static readonly FakeResponse Unauthorized =
+        new(HttpStatusCode.Unauthorized, """{ "error": { "code": "InvalidAuthenticationToken", "message": "Token expired." } }""");
+
+    [Theory]
+    [InlineData("GET")]
+    [InlineData("POST")]
+    [InlineData("PATCH")]
+    [InlineData("DELETE")]
+    public async Task Unauthorized_IsSentOnceMoreWithAFreshToken(string method)
+    {
+        var tokens = new RefreshingTokenProvider();
+        var (client, handler, _) = Create(count => count == 1 ? Unauthorized : FakeResponse.Ok("{}"), tokens);
+
+        if (method == "GET")
+        {
+            await ReadPage(client);
+        }
+        else
+        {
+            await Write(client, method);
+        }
+
+        Assert.Equal(1, tokens.Refreshes);
+        Assert.Equal(2, handler.Requests.Count);
+        Assert.Equal("Bearer cached-token", Header(handler.Requests[0], "Authorization"));
+        Assert.Equal("Bearer fresh-token-1", Header(handler.Requests[1], "Authorization"));
+        Assert.Equal(handler.Requests[0].Body, handler.Requests[1].Body);
+    }
+
+    [Fact]
+    public async Task Unauthorized_AgainWithAFreshToken_Throws()
+    {
+        var tokens = new RefreshingTokenProvider();
+        var (client, handler, _) = Create(_ => Unauthorized, tokens);
+
+        var ex = await Assert.ThrowsAsync<ODataError>(() => ReadPage(client));
+
+        Assert.Equal(401, ex.ResponseStatusCode);
+        Assert.Equal(1, tokens.Refreshes);
+        Assert.Equal(2, handler.Requests.Count);
+    }
+
+    [Fact]
+    public async Task Unauthorized_WithoutAToken_IsNotSentAgain()
+    {
+        var (client, handler, _) = Create(_ => Unauthorized, new FakeTokenProvider(_ => string.Empty));
+
+        await Assert.ThrowsAsync<ODataError>(() => ReadPage(client));
+
+        Assert.Single(handler.Requests);
     }
 
     [Theory]
