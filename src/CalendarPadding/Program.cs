@@ -147,7 +147,7 @@ try
 
     if (command == Constants.CommandRun)
     {
-        using var instance = SingleInstance.TryAcquire(dataDir);
+        using var instance = ServiceLock.Acquire(dataDir, dir => SingleInstance.TryAcquire(dir), Thread.Sleep);
         if (instance is null)
         {
             programLogger.LogError(BackgroundConstants.AlreadyRunningMessage);

@@ -18,6 +18,10 @@ public static class BackgroundConstants
     public const string PidFileName = "run.pid";
     public const int StopWaitMilliseconds = 5000;
     public const int SigTerm = 15;
+    public const int ServiceLockAttempts = 5;
+    public const int ServiceLockRetryMilliseconds = 200;
+    public const string DataFolderUnusable =
+        "The data folder {0} can't be used: {1} Check that it exists and that this user can write to it, or set {2} to another folder.";
 
     public const string LaunchAgentLabel = "io.github.juliaaz1.calendar-padding";
     public static readonly string[] LaunchAgentsFolder = ["Library", "LaunchAgents"];
