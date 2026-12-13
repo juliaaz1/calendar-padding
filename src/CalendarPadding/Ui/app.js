@@ -368,19 +368,25 @@
         }
     }
 
+    // The latest notice, or that some settings need a fix, followed by whether there are changes that aren't saved.
+    function saveBarText() {
+        const parts = [];
+        if (state.notice) {
+            parts.push(state.notice);
+        } else if (allErrors().length > 0) {
+            parts.push(FIX_TEXT);
+        }
+        const unsaved = state.saving ? null : !state.exists ? NEW_FILE_TEXT : hasEdits() ? UNSAVED_TEXT : null;
+        if (unsaved && parts.indexOf(unsaved) < 0) {
+            parts.push(unsaved);
+        }
+        return parts.length > 0 ? parts.join(' ') : SAVED_TEXT;
+    }
+
     function updateSaveBar() {
         const text = doc.getElementById('save-text');
         const button = doc.getElementById('save');
-        let message;
-        if (state.notice) {
-            message = state.notice;
-        } else if (allErrors().length > 0) {
-            message = FIX_TEXT;
-        } else if (!state.exists) {
-            message = NEW_FILE_TEXT;
-        } else {
-            message = isDirty() ? UNSAVED_TEXT : SAVED_TEXT;
-        }
+        const message = saveBarText();
         if (text.textContent !== message) {
             text.textContent = message;
         }
@@ -699,7 +705,33 @@
         scheduleValidate();
     };
 
+    // Asks to save first when there are changes that aren't saved. action names the button, such as Start. Resolves with
+    // false when the question is cancelled or the save doesn't go through.
+    async function saveBefore(action) {
+        if (!isDirty()) {
+            return true;
+        }
+        const choice = await D.choose({
+            title: 'Save your changes first?',
+            text: 'Calendar padding uses the saved settings. Changes that aren’t saved aren’t used.',
+            buttons: [
+                { text: 'Cancel', value: 'cancel' },
+                { text: action + ' without saving', value: 'skip' },
+                { text: 'Save and ' + action.toLowerCase(), value: 'save', kind: 'primary' }
+            ],
+            focus: 'save',
+            cancelValue: 'cancel'
+        });
+        if (choice === 'skip') {
+            return true;
+        }
+        return choice === 'save' && await save() && !hasEdits();
+    }
+
     ctx.actions.setBackground = async function (enabled) {
+        if (enabled && !await saveBefore('Turn on')) {
+            return;
+        }
         state.backgroundBusy = true;
         render();
         const reply = await B.request('setBackground', { enabled: enabled });
@@ -733,8 +765,11 @@
         refreshStatus();
     }
 
-    ctx.actions.start = function () {
-        return runAction('start', function (reply) {
+    ctx.actions.start = async function () {
+        if (!await saveBefore('Start')) {
+            return;
+        }
+        await runAction('start', function (reply) {
             return reply.running ? 'Calendar padding started.' : 'Calendar padding is starting.';
         }, 'Starting calendar padding…');
     };
