@@ -459,19 +459,7 @@
             return false;
         }
         if (reply.changedOnDisk) {
-            updateSaveBar();
-            const reloadNow = await D.ask({
-                title: 'The settings file changed',
-                text: 'Something else changed the settings file after this window opened it. Reload to see those changes. Changes you made here that aren’t saved will be lost.',
-                confirm: 'Reload',
-                cancel: 'Keep editing'
-            });
-            if (reloadNow) {
-                await reload();
-            } else {
-                setNotice('Not saved. The settings file changed on disk. Reload it before saving.');
-            }
-            return false;
+            return changedOnDisk(reply.lastWrite);
         }
         if (reply.saved) {
             state.lastWrite = reply.lastWrite;
@@ -493,6 +481,34 @@
         render();
         setNotice(FIX_TEXT);
         showFirstError();
+        return false;
+    }
+
+    // Asks what to do when the file changed on disk since it was opened. lastWrite is the file's last write now. Resolves
+    // with true when the settings were saved over it.
+    async function changedOnDisk(lastWrite) {
+        updateSaveBar();
+        const choice = await D.choose({
+            title: 'The settings file changed',
+            text: 'Something else changed the settings file after this window opened it. Reload to see those changes and lose the changes made here, '
+                + 'or overwrite the file with the settings in this window.',
+            buttons: [
+                { text: 'Keep editing', value: 'keep' },
+                { text: 'Overwrite', value: 'overwrite' },
+                { text: 'Reload', value: 'reload', kind: 'primary' }
+            ],
+            focus: 'reload',
+            cancelValue: 'keep'
+        });
+        if (choice === 'overwrite') {
+            state.lastWrite = lastWrite;
+            return save();
+        }
+        if (choice === 'reload') {
+            await reload();
+        } else {
+            setNotice('Not saved. The settings file changed on disk. Save again to reload it or overwrite it.');
+        }
         return false;
     }
 

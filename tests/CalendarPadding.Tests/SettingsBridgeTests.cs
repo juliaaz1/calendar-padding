@@ -341,6 +341,24 @@ public sealed class SettingsBridgeTests : IDisposable
     }
 
     [Fact]
+    public async Task Save_ChangedOnDisk_GivesTheLastWriteToOverwriteWith()
+    {
+        File.WriteAllText(SettingsPath, ValidYaml);
+        var bridge = Bridge();
+        const string document = """{"timeZone":"Europe/London","pollMinutes":5}""";
+        var onDisk = File.GetLastWriteTimeUtc(SettingsPath).Ticks.ToString(System.Globalization.CultureInfo.InvariantCulture);
+
+        var refused = await Send(bridge, $$"""{"id":11,"type":"save","expectedLastWrite":"12345","document":{{document}}}""");
+        var overwritten = await Send(bridge,
+            $$"""{"id":12,"type":"save","expectedLastWrite":"{{Text(refused, "lastWrite")}}","document":{{document}}}""");
+
+        Assert.Equal(onDisk, Text(refused, "lastWrite"));
+        AssertOk(overwritten, 12);
+        Assert.True(Flag(overwritten, "saved"));
+        Assert.Equal(5, CalendarPadding.Settings.SettingsLoader.Load(SettingsPath).PollMinutes);
+    }
+
+    [Fact]
     public async Task Save_InvalidDocument_ReturnsFieldErrors()
     {
         var reply = await Send(Bridge(), """

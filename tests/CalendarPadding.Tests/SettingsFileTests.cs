@@ -274,6 +274,24 @@ public sealed class SettingsFileTests : IDisposable
         Assert.Empty(result.Errors);
         Assert.Equal(edited, File.ReadAllText(_path));
         Assert.Equal([_path], Directory.GetFiles(_dir));
+        Assert.Equal(File.GetLastWriteTimeUtc(_path).Ticks, result.NewLastWrite);
+    }
+
+    [Fact]
+    public void Save_WithTheLastWriteOfTheChangedFile_Overwrites()
+    {
+        File.WriteAllText(_path, Valid);
+        var opened = SettingsFile.Open(_path);
+        File.WriteAllText(_path, "timeZone: Europe/Paris\n");
+        File.SetLastWriteTimeUtc(_path, new DateTime(opened.LastWrite, DateTimeKind.Utc).AddSeconds(1));
+        opened.Document!.PollMinutes = 5;
+        var refused = SettingsFile.Save(_path, opened.Document, opened.LastWrite);
+
+        var result = SettingsFile.Save(_path, opened.Document, refused.NewLastWrite);
+
+        Assert.True(result.Saved);
+        Assert.Equal(5, SettingsLoader.Load(_path).PollMinutes);
+        Assert.Equal("America/Chicago", SettingsLoader.Load(_path).Zone.Id);
     }
 
     [Fact]

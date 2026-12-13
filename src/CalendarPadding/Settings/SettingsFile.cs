@@ -25,7 +25,8 @@ internal sealed class SettingsSaveResult
     public required bool Saved { get; init; }
     public IReadOnlyList<string> Errors { get; init; } = [];
     public bool ChangedOnDisk { get; init; }
-    // The file's last write after saving. When nothing was saved, the last write the caller expected.
+    // The file's last write after saving. When the file changed on disk, its last write now, which a save can pass to
+    // overwrite it. Otherwise when nothing was saved, the last write the caller expected.
     public required long NewLastWrite { get; init; }
 }
 
@@ -229,7 +230,7 @@ internal static class SettingsFile
                 Saved = saved,
                 Errors = errors,
                 ChangedOnDisk = changedOnDisk,
-                NewLastWrite = saved ? LastWriteOf(path) : expectedLastWrite ?? LastWriteOf(path)
+                NewLastWrite = saved || changedOnDisk ? LastWriteOf(path) : expectedLastWrite ?? LastWriteOf(path)
             };
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
