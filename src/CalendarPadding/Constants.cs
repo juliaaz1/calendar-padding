@@ -96,6 +96,9 @@ public static class Constants
     public const string LinuxKeyringLabel = "calendar-padding sign-in";
     public const string LinuxKeyringApplicationAttribute = "application";
     public const string LinuxKeyringItemAttribute = "item";
+    public const string KeychainFolderSeparator = "-";
+    public const int KeychainFolderHashChars = 12;
+    public const string KeychainItemMovedExtension = ".moved";
     public const string WindowsProtectionName = "Windows data protection";
     public const string MacProtectionName = "the macOS Keychain";
     public const string LinuxProtectionName = "the system keyring";

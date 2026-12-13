@@ -248,4 +248,62 @@ public sealed class ProtectedTokenStoreTests : IDisposable
             }
         }
     }
+
+    [Fact]
+    public void KeychainItemName_DependsOnTheFullDataFolder()
+    {
+        var here = ProtectedTokenStore.KeychainItemName(_dir, "tokens-work.protected");
+
+        Assert.StartsWith("tokens-work.protected-", here);
+        Assert.Equal(here, ProtectedTokenStore.KeychainItemName(_dir + Path.DirectorySeparatorChar, "tokens-work.protected"));
+        Assert.NotEqual(here, ProtectedTokenStore.KeychainItemName(Path.Combine(_dir, "other"), "tokens-work.protected"));
+        Assert.NotEqual(here, ProtectedTokenStore.KeychainItemName(_dir, "tokens-home.protected"));
+    }
+
+    [Fact]
+    public void Read_OnlyTheItemWithoutTheFolderExists_CopiesItAndKeepsIt()
+    {
+        var keychain = new FakeKeychainStorage();
+        var legacy = new FakeKeychainStorage { Data = [1, 2, 3] };
+        var store = new ProtectedTokenStore(_dir, "tokens-work.protected", keychain, legacy);
+
+        Assert.Equal([1, 2, 3], store.Read());
+
+        Assert.Equal([1, 2, 3], keychain.Data);
+        Assert.Equal([1, 2, 3], legacy.Data);
+        Assert.Equal(0, legacy.Clears);
+    }
+
+    [Fact]
+    public void Read_ItemForTheFolderExists_IgnoresTheItemWithoutTheFolder()
+    {
+        var legacy = new FakeKeychainStorage { Data = [9] };
+        var store = new ProtectedTokenStore(_dir, "tokens-work.protected", new FakeKeychainStorage { Data = [1, 2, 3] }, legacy);
+
+        Assert.Equal([1, 2, 3], store.Read());
+    }
+
+    [Fact]
+    public void Read_AfterDelete_DoesNotCopyTheItemWithoutTheFolderAgain()
+    {
+        var keychain = new FakeKeychainStorage();
+        var legacy = new FakeKeychainStorage { Data = [1, 2, 3] };
+        Assert.Equal([1, 2, 3], new ProtectedTokenStore(_dir, "tokens-work.protected", keychain, legacy).Read());
+
+        new ProtectedTokenStore(_dir, "tokens-work.protected", keychain, legacy).Delete();
+
+        Assert.Null(new ProtectedTokenStore(_dir, "tokens-work.protected", keychain, legacy).Read());
+        Assert.Equal([1, 2, 3], legacy.Data);
+    }
+
+    [Fact]
+    public void Read_DeletedBeforeAnyCopy_DoesNotCopyTheItemWithoutTheFolder()
+    {
+        var keychain = new FakeKeychainStorage();
+        var legacy = new FakeKeychainStorage { Data = [1, 2, 3] };
+
+        new ProtectedTokenStore(_dir, "tokens-work.protected", keychain, legacy).Delete();
+
+        Assert.Null(new ProtectedTokenStore(_dir, "tokens-work.protected", keychain, legacy).Read());
+    }
 }
