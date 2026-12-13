@@ -177,6 +177,42 @@ public sealed class GraphClientTests
         Assert.Single(handler.Requests);
     }
 
+    private sealed class FailingRefreshTokenProvider : IAccessTokenProvider
+    {
+        public IReadOnlyCollection<string> AllowedHosts { get; } = ["graph.microsoft.com"];
+
+        public Task<string> GetAuthorizationTokenAsync(Uri uri, bool forceRefresh = false, CancellationToken ct = default) =>
+            forceRefresh ? throw new PaddingConfigurationException("Run: sign-in work") : Task.FromResult("cached-token");
+    }
+
+    private sealed class TrackedContent() : StringContent("{}")
+    {
+        public bool Disposed { get; private set; }
+
+        protected override void Dispose(bool disposing)
+        {
+            Disposed = true;
+            base.Dispose(disposing);
+        }
+    }
+
+    [Fact]
+    public async Task Unauthorized_RefreshFails_DisposesTheAnswerAndThrowsTheRefreshError()
+    {
+        var content = new TrackedContent();
+        var client = new GraphClient(GraphClient.CreateHttpClient(
+            new FailingRefreshTokenProvider(),
+            new SlowHandler((_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.Unauthorized) { Content = content })),
+            new FixedTime(Now),
+            (_, _) => Task.CompletedTask,
+            AttemptTimeout));
+
+        var ex = await Assert.ThrowsAsync<PaddingConfigurationException>(() => ReadPage(client));
+
+        Assert.Equal("Run: sign-in work", ex.Message);
+        Assert.True(content.Disposed);
+    }
+
     [Theory]
     [InlineData(null)]
     [InlineData("[]")]

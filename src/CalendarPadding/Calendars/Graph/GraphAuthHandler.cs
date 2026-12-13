@@ -23,7 +23,16 @@ public sealed class GraphAuthHandler(IAccessTokenProvider tokens) : DelegatingHa
         {
             return response;
         }
-        var fresh = await tokens.GetAuthorizationTokenAsync(uri, true, ct);
+        string fresh;
+        try
+        {
+            fresh = await tokens.GetAuthorizationTokenAsync(uri, true, ct);
+        }
+        catch
+        {
+            response.Dispose();
+            throw;
+        }
         if (string.IsNullOrEmpty(fresh))
         {
             return response;
