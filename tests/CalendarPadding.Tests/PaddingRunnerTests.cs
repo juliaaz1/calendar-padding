@@ -1842,6 +1842,58 @@ public sealed class PaddingRunnerTests
         new TaskCanceledException("secret")
     };
 
+    [Fact]
+    public async Task RunPoll_CreateFailsInThePollThatRemovedEveryBlock_NextPollCreatesWithoutStopping()
+    {
+        var work = new FakeWorkCalendar();
+        work.Add(Gym("gym1", "2026-12-08 18:00", "2026-12-08 19:00"));
+        work.Add(Gym("gym2", "2026-12-09 18:00", "2026-12-09 19:00"));
+        work.Add(Gym("gym3", "2026-12-10 18:00", "2026-12-10 19:00"));
+        var runner = new PaddingRunner(work, [], BeforeOnly(), Clock, NullLogger<PaddingRunner>.Instance, new StringWriter());
+        await runner.RunPollAsync(CancellationToken.None);
+        work.Remove("gym1");
+        work.Remove("gym2");
+        work.Remove("gym3");
+        work.Add(Gym("gym4", "2026-12-11 18:00", "2026-12-11 19:00"));
+        work.Add(Gym("gym5", "2026-12-12 18:00", "2026-12-12 19:00"));
+        work.Add(Gym("gym6", "2026-12-13 18:00", "2026-12-13 19:00"));
+        work.FailWrite = call => call.StartsWith("create", StringComparison.Ordinal) ? new HttpRequestException("secret") : null;
+        await Assert.ThrowsAsync<HttpRequestException>(() => runner.RunPollAsync(CancellationToken.None));
+        work.FailWrite = null;
+
+        var result = await runner.RunPollAsync(CancellationToken.None);
+
+        Assert.Equal(new RunResult(3, 0, 0, false, null), result);
+        Assert.Equal(3, work.Events.Count(e => e.Tag is not null));
+    }
+
+    [Fact]
+    public async Task RunPoll_DeleteFailsInThePollThatRemovedTheOtherBlocks_NextPollCreatesWithoutStopping()
+    {
+        var work = new FakeWorkCalendar();
+        work.Add(Gym("gym1", "2026-12-08 18:00", "2026-12-08 19:00"));
+        work.Add(Gym("gym2", "2026-12-09 18:00", "2026-12-09 19:00"));
+        work.Add(Gym("gym3", "2026-12-10 18:00", "2026-12-10 19:00"));
+        work.Add(Gym("gym4", "2026-12-11 18:00", "2026-12-11 19:00"));
+        var runner = new PaddingRunner(work, [], BeforeOnly(), Clock, NullLogger<PaddingRunner>.Instance, new StringWriter());
+        await runner.RunPollAsync(CancellationToken.None);
+        foreach (var id in new[] { "gym1", "gym2", "gym3", "gym4" })
+        {
+            work.Remove(id);
+        }
+        work.FailWrite = call => call == "delete block4" ? new HttpRequestException("secret") : null;
+        await Assert.ThrowsAsync<HttpRequestException>(() => runner.RunPollAsync(CancellationToken.None));
+        work.FailWrite = null;
+        work.Remove("block4");
+        work.Add(Gym("gym5", "2026-12-12 18:00", "2026-12-12 19:00"));
+        work.Add(Gym("gym6", "2026-12-13 18:00", "2026-12-13 19:00"));
+        work.Add(Gym("gym7", "2026-12-14 18:00", "2026-12-14 19:00"));
+
+        var result = await runner.RunPollAsync(CancellationToken.None);
+
+        Assert.Equal(new RunResult(3, 0, 0, false, null), result);
+    }
+
     [Theory]
     [MemberData(nameof(StopTheRun))]
     public async Task RunPoll_UpdateFailsForAnotherReason_StopsTheRun(Exception error)

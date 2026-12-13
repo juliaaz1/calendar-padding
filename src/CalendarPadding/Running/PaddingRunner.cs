@@ -136,40 +136,41 @@ public sealed class PaddingRunner(
         CancellationToken ct)
     {
         var existingIds = existing.Select(b => b.EventId).ToHashSet(StringComparer.Ordinal);
-        var deleted = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var id in plan.Delete)
-        {
-            if (await TryWriteAsync(Constants.WriteDelete, id, byId[id].Subject, byId[id].Start, true, () => work.DeleteBlockAsync(id, ct)))
-            {
-                deleted.Add(id);
-            }
-        }
+        var blocksLeft = existing.Count;
+        var deleted = 0;
         var updated = 0;
-        var movedIn = 0;
-        foreach (var u in plan.Update)
-        {
-            if (await TryWriteAsync(Constants.WriteUpdate, u.EventId, u.Block.Subject, u.Block.Start, true,
-                    () => work.UpdateBlockAsync(u.EventId, u.Block, ct)))
-            {
-                updated++;
-                movedIn += existingIds.Contains(u.EventId) ? 0 : 1;
-            }
-        }
-        foreach (var id in KeptWithoutOwner(byId.Values, plan))
-        {
-            await TryWriteAsync(Constants.WriteMark, id, byId[id].Subject, byId[id].Start, true, () => work.MarkOwnAsync(id, ct));
-        }
-        var kept = existing.Count(b => !deleted.Contains(b.EventId)) + movedIn;
         var created = new HashSet<BlockTag>();
         var completed = false;
         try
         {
+            foreach (var id in plan.Delete)
+            {
+                if (await TryWriteAsync(Constants.WriteDelete, id, byId[id].Subject, byId[id].Start, true, () => work.DeleteBlockAsync(id, ct)))
+                {
+                    deleted++;
+                    blocksLeft -= existingIds.Contains(id) ? 1 : 0;
+                }
+            }
+            foreach (var u in plan.Update)
+            {
+                if (await TryWriteAsync(Constants.WriteUpdate, u.EventId, u.Block.Subject, u.Block.Start, true,
+                        () => work.UpdateBlockAsync(u.EventId, u.Block, ct)))
+                {
+                    updated++;
+                    blocksLeft += existingIds.Contains(u.EventId) ? 0 : 1;
+                }
+            }
+            foreach (var id in KeptWithoutOwner(byId.Values, plan))
+            {
+                await TryWriteAsync(Constants.WriteMark, id, byId[id].Subject, byId[id].Start, true, () => work.MarkOwnAsync(id, ct));
+            }
             foreach (var c in plan.Create)
             {
                 if (await TryWriteAsync(Constants.WriteCreate, c.Tag.Format(), c.Subject, c.Start, false,
                         () => work.CreateBlockAsync(c, ct)))
                 {
                     created.Add(c.Tag);
+                    blocksLeft++;
                 }
             }
             completed = true;
@@ -178,10 +179,10 @@ public sealed class PaddingRunner(
         {
             if (checkRepeats)
             {
-                RememberPoll(created, repeats, kept + created.Count, completed);
+                RememberPoll(created, repeats, blocksLeft, completed);
             }
         }
-        return new Written(created.Count, updated, deleted.Count);
+        return new Written(created.Count, updated, deleted);
     }
 
     // Runs write and gives true, or gives false when Graph rejects it for that block alone: 400, or 403 for a write to an
@@ -405,14 +406,15 @@ public sealed class PaddingRunner(
         return repeats;
     }
 
-    private void RememberPoll(HashSet<BlockTag> created, HashSet<BlockTag> repeats, int blocksSeen, bool completed)
+    // blocksLeft is the number of blocks left after the writes made, including when a write stopped the run.
+    private void RememberPoll(HashSet<BlockTag> created, HashSet<BlockTag> repeats, int blocksLeft, bool completed)
     {
         var recreated = created.Where(repeats.Contains).ToHashSet();
+        _history.BlocksSeenLastPoll = blocksLeft;
         if (completed)
         {
             _history.CreatedLastPoll = created;
             _history.RecreatedLastPoll = recreated;
-            _history.BlocksSeenLastPoll = blocksSeen;
             return;
         }
         _history.CreatedLastPoll = _history.CreatedLastPoll.Union(created).ToHashSet();
