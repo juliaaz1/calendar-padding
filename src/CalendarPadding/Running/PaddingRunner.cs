@@ -1,4 +1,6 @@
+using System.Net;
 using CalendarPadding.Calendars;
+using CalendarPadding.Calendars.Graph;
 using CalendarPadding.Planning;
 using CalendarPadding.Reconcile;
 using CalendarPadding.Settings;
@@ -92,9 +94,10 @@ public sealed class PaddingRunner(
             _logger.LogInformation(Constants.BlocksMovedMessage, creates - plan.Create.Count);
         }
 
+        var byId = existing.Concat(found).ToDictionary(e => e.EventId);
+        var written = new Written(plan.Create.Count, plan.Update.Count, plan.Delete.Count);
         if (dryRun)
         {
-            var byId = existing.Concat(found).ToDictionary(e => e.EventId);
             foreach (var id in plan.Delete)
             {
                 WriteLine("delete", byId[id].Subject, byId[id].Start, byId[id].End);
@@ -110,45 +113,96 @@ public sealed class PaddingRunner(
         }
         else
         {
-            foreach (var id in plan.Delete)
-            {
-                await work.DeleteBlockAsync(id, ct);
-            }
-            foreach (var u in plan.Update)
-            {
-                await work.UpdateBlockAsync(u.EventId, u.Block, ct);
-            }
-            foreach (var id in KeptWithoutOwner(existing.Concat(found), plan))
-            {
-                await work.MarkOwnAsync(id, ct);
-            }
-            var kept = BlocksKept(existing, plan);
-            var created = new HashSet<BlockTag>();
-            var completed = false;
-            try
-            {
-                foreach (var c in plan.Create)
-                {
-                    await work.CreateBlockAsync(c, ct);
-                    created.Add(c.Tag);
-                }
-                completed = true;
-            }
-            finally
-            {
-                if (checkRepeats)
-                {
-                    RememberPoll(created, repeats, kept + created.Count, completed);
-                }
-            }
+            written = await WriteAsync(plan, existing, byId, repeats, checkRepeats, ct);
         }
 
         var result = new RunResult(
-            plan.Create.Count, plan.Update.Count, plan.Delete.Count, false, null, calendarErrors.Count > 0 ? calendarErrors : null);
+            written.Created, written.Updated, written.Deleted, false, null, calendarErrors.Count > 0 ? calendarErrors : null);
         _logger.LogInformation(
             "Run finished: {Created} created, {Updated} updated, {Deleted} deleted, dry run {DryRun}",
             result.Created, result.Updated, result.Deleted, dryRun);
         return result;
+    }
+
+    private sealed record Written(int Created, int Updated, int Deleted);
+
+    // Deletes, updates, stamps and creates the blocks of the plan, skipping each write Graph rejects for that block alone.
+    private async Task<Written> WriteAsync(
+        ReconcilePlan plan,
+        IReadOnlyList<ExistingBlock> existing,
+        IReadOnlyDictionary<string, ExistingBlock> byId,
+        HashSet<BlockTag> repeats,
+        bool checkRepeats,
+        CancellationToken ct)
+    {
+        var existingIds = existing.Select(b => b.EventId).ToHashSet(StringComparer.Ordinal);
+        var deleted = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var id in plan.Delete)
+        {
+            if (await TryWriteAsync(Constants.WriteDelete, id, byId[id].Subject, byId[id].Start, true, () => work.DeleteBlockAsync(id, ct)))
+            {
+                deleted.Add(id);
+            }
+        }
+        var updated = 0;
+        var movedIn = 0;
+        foreach (var u in plan.Update)
+        {
+            if (await TryWriteAsync(Constants.WriteUpdate, u.EventId, u.Block.Subject, u.Block.Start, true,
+                    () => work.UpdateBlockAsync(u.EventId, u.Block, ct)))
+            {
+                updated++;
+                movedIn += existingIds.Contains(u.EventId) ? 0 : 1;
+            }
+        }
+        foreach (var id in KeptWithoutOwner(byId.Values, plan))
+        {
+            await TryWriteAsync(Constants.WriteMark, id, byId[id].Subject, byId[id].Start, true, () => work.MarkOwnAsync(id, ct));
+        }
+        var kept = existing.Count(b => !deleted.Contains(b.EventId)) + movedIn;
+        var created = new HashSet<BlockTag>();
+        var completed = false;
+        try
+        {
+            foreach (var c in plan.Create)
+            {
+                if (await TryWriteAsync(Constants.WriteCreate, c.Tag.Format(), c.Subject, c.Start, false,
+                        () => work.CreateBlockAsync(c, ct)))
+                {
+                    created.Add(c.Tag);
+                }
+            }
+            completed = true;
+        }
+        finally
+        {
+            if (checkRepeats)
+            {
+                RememberPoll(created, repeats, kept + created.Count, completed);
+            }
+        }
+        return new Written(created.Count, updated, deleted.Count);
+    }
+
+    // Runs write and gives true, or gives false when Graph rejects it for that block alone: 400, or 403 for a write to an
+    // existing block. Each rejected write is logged once per block.
+    private async Task<bool> TryWriteAsync(
+        string action, string blockKey, string subject, Instant start, bool toExistingBlock, Func<Task> write)
+    {
+        try
+        {
+            await write();
+            return true;
+        }
+        catch (ODataError ex) when (ex.ResponseStatusCode == (int)HttpStatusCode.BadRequest
+            || (toExistingBlock && ex.ResponseStatusCode == (int)HttpStatusCode.Forbidden))
+        {
+            if (_history.RejectedWrites.Add(action + Constants.LogOnceKeySeparator + blockKey))
+            {
+                _logger.LogWarning(Constants.BlockWriteRejectedLog, action, subject, start, ErrorText.Describe(ex));
+            }
+            return false;
+        }
     }
 
     public async Task<RunResult> RemoveAllAsync(bool dryRun, CancellationToken ct)
@@ -428,13 +482,6 @@ public sealed class PaddingRunner(
     // The events with the tag removed from each tagged event that is not this app's own block.
     private List<CalendarEvent> OwnTagsOnly(IReadOnlyList<CalendarEvent> events) =>
         events.Select(e => e.Tag is null || BlockPlanner.IsOwnBlock(e, settings) ? e : e with { Tag = null }).ToList();
-
-    // The number of existing blocks the plan does not delete, plus the blocks it moves in from other dates.
-    private static int BlocksKept(IReadOnlyList<ExistingBlock> existing, ReconcilePlan plan)
-    {
-        var ids = existing.Select(b => b.EventId).ToHashSet(StringComparer.Ordinal);
-        return ids.Count - plan.Delete.Count(ids.Contains) + plan.Update.Count(u => !ids.Contains(u.EventId));
-    }
 
     // The IDs of the blocks without an owner stamp that the plan does not delete.
     private static List<string> KeptWithoutOwner(IEnumerable<ExistingBlock> blocks, ReconcilePlan plan)

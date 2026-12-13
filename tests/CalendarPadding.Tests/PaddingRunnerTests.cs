@@ -1748,6 +1748,105 @@ public sealed class PaddingRunnerTests
         Assert.Equal(new RunResult(Constants.TagLookupLimit + 1, 0, 0, false, null), result);
     }
 
+    private static ODataError GraphError(System.Net.HttpStatusCode status) =>
+        new() { ResponseStatusCode = (int)status, Error = new MainError { Code = "ErrorInvalidRequest", Message = "secret Dentist" } };
+
+    private sealed record Polled(FakeWorkCalendar Work, PaddingRunner Runner);
+
+    private static async Task<Polled> TwoGymsMovedAndOneAdded(CapturingLogger<PaddingRunner> logger)
+    {
+        var work = new FakeWorkCalendar();
+        work.Add(Gym("gym1"));
+        work.Add(Gym("gym2", "2026-12-09 18:00", "2026-12-09 19:00"));
+        var runner = new PaddingRunner(work, [], BeforeOnly(), Clock, logger, new StringWriter());
+        await runner.RunPollAsync(CancellationToken.None);
+        work.Replace(Gym("gym1", "2026-12-10 18:00", "2026-12-10 19:00"));
+        work.Replace(Gym("gym2", "2026-12-11 18:00", "2026-12-11 19:00"));
+        work.Add(Gym("gym3", "2026-12-12 18:00", "2026-12-12 19:00"));
+        work.Calls.Clear();
+        return new Polled(work, runner);
+    }
+
+    [Theory]
+    [InlineData(System.Net.HttpStatusCode.BadRequest)]
+    [InlineData(System.Net.HttpStatusCode.Forbidden)]
+    public async Task RunPoll_GraphRejectsOneUpdate_SkipsItWritesTheRestAndLogsOnce(System.Net.HttpStatusCode status)
+    {
+        var logger = new CapturingLogger<PaddingRunner>();
+        var (work, runner) = await TwoGymsMovedAndOneAdded(logger);
+        work.FailWrite = call => call == "update block1" ? GraphError(status) : null;
+
+        var first = await runner.RunPollAsync(CancellationToken.None);
+        var second = await runner.RunPollAsync(CancellationToken.None);
+
+        Assert.Equal(new RunResult(1, 1, 0, false, null), first);
+        Assert.Equal(new RunResult(0, 0, 0, false, null), second);
+        Assert.Equal(["update block1", "update block2", "create block3", "update block1"], work.Calls);
+        var warning = Assert.Single(logger.Warnings, m => m.Contains("rejected"));
+        Assert.Contains($"ODataError {(int)status} ErrorInvalidRequest", warning);
+        Assert.DoesNotContain(logger.Messages, m => m.Contains("Dentist"));
+    }
+
+    [Fact]
+    public async Task RunOnce_GraphRejectsADeleteAndACreate_SkipsThemAndWritesTheRest()
+    {
+        var work = new FakeWorkCalendar();
+        work.Add(Gym("gym1"));
+        work.Add(Gym("gym2", "2026-12-09 18:00", "2026-12-09 19:00"));
+        var runner = BeforeOnlyRunner(work);
+        await runner.RunOnceAsync(false, CancellationToken.None);
+        work.Remove("gym1");
+        work.Remove("gym2");
+        work.Add(Gym("gym3", "2026-12-12 18:00", "2026-12-12 19:00"));
+        work.Add(Gym("gym4", "2026-12-13 18:00", "2026-12-13 19:00"));
+        work.FailWrite = call => call switch
+        {
+            "delete block1" => GraphError(System.Net.HttpStatusCode.Forbidden),
+            "create block3" => GraphError(System.Net.HttpStatusCode.BadRequest),
+            _ => null
+        };
+        work.Calls.Clear();
+
+        var result = await runner.RunOnceAsync(false, CancellationToken.None);
+
+        Assert.Equal(new RunResult(1, 0, 1, false, null), result);
+        Assert.Equal(["delete block1", "delete block2", "create block3", "create block4"], work.Calls);
+        Assert.Contains(work.Events, e => e.Id == "block1");
+    }
+
+    public static TheoryData<Exception> StopTheRun => new()
+    {
+        GraphError(System.Net.HttpStatusCode.Unauthorized),
+        GraphError(System.Net.HttpStatusCode.TooManyRequests),
+        GraphError(System.Net.HttpStatusCode.ServiceUnavailable),
+        GraphError(System.Net.HttpStatusCode.InternalServerError),
+        new HttpRequestException("secret"),
+        new TaskCanceledException("secret")
+    };
+
+    [Theory]
+    [MemberData(nameof(StopTheRun))]
+    public async Task RunPoll_UpdateFailsForAnotherReason_StopsTheRun(Exception error)
+    {
+        var logger = new CapturingLogger<PaddingRunner>();
+        var (work, runner) = await TwoGymsMovedAndOneAdded(logger);
+        work.FailWrite = call => call == "update block1" ? error : null;
+
+        await Assert.ThrowsAnyAsync<Exception>(() => runner.RunPollAsync(CancellationToken.None));
+
+        Assert.Equal(["update block1"], work.Calls);
+    }
+
+    [Fact]
+    public async Task RunOnce_CreateForbidden_StopsTheRun()
+    {
+        var work = new FakeWorkCalendar();
+        work.Add(Gym());
+        work.FailWrite = call => call.StartsWith("create", StringComparison.Ordinal) ? GraphError(System.Net.HttpStatusCode.Forbidden) : null;
+
+        await Assert.ThrowsAsync<ODataError>(() => BeforeOnlyRunner(work).RunOnceAsync(false, CancellationToken.None));
+    }
+
     [Fact]
     public async Task RunOnce_BlockTurnedIntoAMeeting_IsNeverWritten()
     {

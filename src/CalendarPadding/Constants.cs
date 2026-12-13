@@ -260,6 +260,12 @@ public static class Constants
     public const string GraphBlockTagFilterFormat = "singleValueExtendedProperties/Any(ep: ep/id eq '{0}' and ep/value eq '{1}')";
     public const string ODataQuote = "'";
     public const string ODataEscapedQuote = "''";
+    public const string WriteCreate = "create";
+    public const string WriteUpdate = "update";
+    public const string WriteDelete = "delete";
+    public const string WriteMark = "mark";
+    public const string BlockWriteRejectedLog =
+        "Microsoft Graph rejected the {Action} of block {Subject} at {Start}, so it is skipped and tried again at each check: {Reason}";
     public const string BlockNotCreatedAgainLog =
         "Block {Subject} at {Start} was removed twice after it was created, so it is not created again until the service restarts";
     public const string BlocksMovedMessage = "Moving {Count} blocks found on other dates instead of creating them";
