@@ -103,6 +103,28 @@
         return copy;
     }
 
+    // True when every event later matches is also matched by earlier. Text matches ignore case, as the service does.
+    function matchCovers(earlier, later) {
+        const kind = matchKind(earlier);
+        if (kind !== matchKind(later)) {
+            return false;
+        }
+        if (kind === 'meetings') {
+            return true;
+        }
+        const first = matchText(earlier).toLowerCase();
+        const second = matchText(later).toLowerCase();
+        if (first.trim() === '' || second.trim() === '') {
+            return false;
+        }
+        return kind === 'category' ? first === second : second.indexOf(first) >= 0;
+    }
+
+    // True when a rule above rules[index] matches every event it matches, so it never applies.
+    function ruleShadowed(rules, index) {
+        return rules.slice(0, index).some(function (rule) { return matchCovers(rule, rules[index]); });
+    }
+
     function textLabel(kind) {
         return TEXT_LABELS[kind] || '';
     }
@@ -643,6 +665,7 @@
         matchText: matchText,
         withMatchKind: withMatchKind,
         withMatchText: withMatchText,
+        ruleShadowed: ruleShadowed,
         textLabel: textLabel,
         describeRule: describeRule,
         eventName: eventName,

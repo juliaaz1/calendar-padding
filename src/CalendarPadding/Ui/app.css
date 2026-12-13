@@ -94,6 +94,7 @@ h2 { margin: 0 0 4px; font-size: 17px; }
 .row-title { font-size: 15px; font-weight: 600; overflow-wrap: anywhere; }
 .row-sub { font-size: 13px; color: #4F5B69; margin-top: 3px; }
 .row-problem { font-size: 13px; font-weight: 600; color: #B3261E; margin-top: 4px; }
+.row-note { font-size: 13px; font-weight: 600; color: #5C4200; margin-top: 4px; }
 .row-status { flex: 0 1 180px; font-size: 14px; color: #4F5B69; }
 .row-status.ok { color: #1A7A43; }
 .row-actions { display: flex; flex-wrap: wrap; gap: 10px; justify-content: flex-end; min-width: 196px; }

@@ -49,9 +49,11 @@
         const open = s.openRule === i;
         const desc = h('div', { class: 'row-title' });
         const summary = h('div', { class: 'row-sub' });
+        const shadowed = h('div', { class: 'row-note', text: 'An earlier rule already matches these events.' });
         ctx.live(function () {
             desc.textContent = L.describeRule(rule());
             summary.textContent = L.ruleSummary(rule(), s.doc.defaultPadding);
+            shadowed.hidden = !L.ruleShadowed(s.doc.rules, i);
         });
         const editorId = 'rule-editor-' + i;
         return h('div', { class: 'list-item' }, [
@@ -61,6 +63,7 @@
                     h('span', { class: 'visually-hidden', text: 'Rule ' + (i + 1) + ': ' }),
                     desc,
                     summary,
+                    shadowed,
                     h('div', { class: 'row-problem', 'data-error-prefix': 'rules[' + i + ']', hidden: true, text: 'Needs a fix. Open it to see what.' })
                 ]),
                 strip(ctx, function () { return padding().before; }, function () { return padding().after; },
