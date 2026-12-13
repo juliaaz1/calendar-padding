@@ -156,7 +156,7 @@
     }
 
     // Keeps keyboard focus on the element with the same data-key after the page is rebuilt.
-    // A text box that keeps focus also keeps what was typed in it and the caret.
+    // A text box that keeps focus also keeps what was typed in it, and the caret where the box has one (an email box has none).
     function keepFocus(rebuild, fallbackKey) {
         const active = doc.activeElement;
         const key = active && active.getAttribute ? active.getAttribute('data-key') : null;
@@ -172,7 +172,9 @@
         const now = doc.activeElement;
         if (typing && target === key && isTextInput(now) && now.getAttribute('data-key') === key) {
             now.value = typing.value;
-            now.setSelectionRange(typing.start, typing.end);
+            if (typing.start != null) {
+                now.setSelectionRange(typing.start, typing.end);
+            }
         }
     }
 
