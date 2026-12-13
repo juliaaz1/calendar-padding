@@ -1104,8 +1104,8 @@ public sealed class SettingsBridgeTests : IDisposable
         _service.BackgroundFailure = new PaddingConfigurationException(BridgeConstants.ExeUnknown);
         var curated = await Send(Bridge(), """{"id":50,"type":"setBackground","enabled":true}""");
 
-        AssertError(on, 48, "Could not turn on running in the background: InvalidOperationException");
-        AssertError(off, 49, "Could not turn off running in the background: InvalidOperationException");
+        AssertError(on, 48, "Could not turn on running in the background: Something unexpected went wrong (InvalidOperationException). See the log file for details.");
+        AssertError(off, 49, "Could not turn off running in the background: Something unexpected went wrong (InvalidOperationException). See the log file for details.");
         AssertError(curated, 50, BridgeConstants.ExeUnknown);
     }
 
@@ -1772,7 +1772,7 @@ public sealed class SettingsBridgeTests : IDisposable
 
         var reply = await Send(Bridge(), """{"id":316,"type":"setBackground","enabled":true}""");
 
-        AssertError(reply, 316, "Run in the background is on, but calendar padding could not start: InvalidOperationException");
+        AssertError(reply, 316, "Run in the background is on, but calendar padding could not start: Something unexpected went wrong (InvalidOperationException). See the log file for details.");
         Assert.True(Flag(reply, "available"));
         Assert.True(Flag(reply, "enabled"));
         Assert.True(Flag(reply, "enabledHere"));
