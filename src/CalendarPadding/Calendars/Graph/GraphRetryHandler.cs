@@ -3,10 +3,9 @@ using System.Globalization;
 namespace CalendarPadding.Calendars.Graph;
 
 // Sends the request again, up to GraphMaxRetries times: a GET after a status in getRetryStatuses or an answer retryGet
-// accepts, any other method only after a 429 or a 503 with a Retry-After header, so a write the server may have applied is
-// not sent twice. The wait is the Retry-After header (seconds or a date), or GraphRetryDelaySeconds doubled on each attempt,
-// capped at GraphMaxRetryDelaySeconds. Each attempt, including reading its body, has attemptTimeout; the waits between
-// attempts do not count toward it.
+// accepts, any other method only after a 429 or a 503 with a Retry-After header. The wait is the Retry-After header
+// (seconds or a date), or GraphRetryDelaySeconds doubled on each attempt, capped at GraphMaxRetryDelaySeconds. Each
+// attempt, including reading its body, has attemptTimeout; the waits between attempts do not count toward it.
 public sealed class GraphRetryHandler(
     TimeProvider time,
     Func<TimeSpan, CancellationToken, Task> delay,
