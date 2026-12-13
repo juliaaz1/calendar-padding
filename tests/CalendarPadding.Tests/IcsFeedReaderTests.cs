@@ -264,4 +264,18 @@ public sealed class IcsFeedReaderTests
 
         Assert.False(read.Complete);
     }
+
+    [Theory]
+    [InlineData("\r\nRECURRENCE-ID:20261210T150000Z", false)]
+    [InlineData("\r\nRECURRENCE-ID;TZID=America/Chicago:20261210T090000", false)]
+    [InlineData("\r\nRECURRENCE-ID:soon", false)]
+    [InlineData("\r\nRECURRENCE-ID:20190108T150000Z", true)]
+    public async Task FeedReader_OldBrokenOverride_CountsWhenItsRecurrenceIdMayReachTheWindow(string recurrenceId, bool complete)
+    {
+        var handler = new FakeHttpHandler((_, _) => FakeResponse.Ok(BrokenEventOn("20190109", recurrenceId)));
+
+        var read = await Create(handler).ReadAsync(Window, CancellationToken.None);
+
+        Assert.Equal(complete, read.Complete);
+    }
 }

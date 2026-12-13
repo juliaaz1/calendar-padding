@@ -110,8 +110,8 @@ public static class IcsEventMapper
 
     private static bool IsParseError(Exception e) => e is SerializationException || IsReadError(e);
 
-    // True for a VEVENT block that could not be parsed when it repeats, has a DURATION or a start or end that can't be read,
-    // or has times that, read as UTC, may overlap the window.
+    // True for a VEVENT block that could not be parsed when it repeats, has a DURATION or a start, end or RECURRENCE-ID that
+    // can't be read, or has times or a RECURRENCE-ID that, read as UTC, may overlap the window.
     private static bool UnparsedEventMayReachWindow(string block, Interval window)
     {
         Instant? start = null;
@@ -125,7 +125,14 @@ public static class IcsEventMapper
             {
                 return true;
             }
-            if (name.Equals(Constants.IcsDtStartProperty, StringComparison.OrdinalIgnoreCase))
+            if (name.Equals(Constants.IcsRecurrenceIdProperty, StringComparison.OrdinalIgnoreCase))
+            {
+                if (RawTime(line) is not { } replaced || RawMayReachWindow(replaced, replaced + NodaTime.Duration.FromDays(1), window))
+                {
+                    return true;
+                }
+            }
+            else if (name.Equals(Constants.IcsDtStartProperty, StringComparison.OrdinalIgnoreCase))
             {
                 start = RawTime(line);
                 if (start is null)
@@ -146,9 +153,11 @@ public static class IcsEventMapper
         {
             return true;
         }
-        var to = end ?? from + NodaTime.Duration.FromDays(1);
-        return from < window.End + MaxUtcOffset && to > window.Start - MaxUtcOffset;
+        return RawMayReachWindow(from, end ?? from + NodaTime.Duration.FromDays(1), window);
     }
+
+    private static bool RawMayReachWindow(Instant start, Instant end, Interval window) =>
+        start < window.End + MaxUtcOffset && end > window.Start - MaxUtcOffset;
 
     // The date or date-time after the last colon of a content line, read as UTC, or null when it can't be read.
     private static Instant? RawTime(string line)
