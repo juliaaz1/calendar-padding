@@ -1,12 +1,80 @@
 # Third-party notices
 
-Calendar padding includes the following parts made by others.
+Calendar padding includes the following parts made by others. Each part keeps its own licence; the licence texts are at the end of this file.
 
-## Photino.NET and Photino.Native
+| Part | Version | Copyright | Licence |
+|---|---|---|---|
+| .NET runtime (in the downloads that don't need .NET installed) | 10.0 | .NET Foundation and Contributors | MIT |
+| Microsoft.Extensions.Configuration, .Configuration.Abstractions, .Configuration.Binder, .DependencyInjection, .DependencyInjection.Abstractions, .Logging, .Logging.Abstractions, .Logging.Configuration, .Logging.Console, .Options, .Options.ConfigurationExtensions, .Primitives | 11.0.1 | Microsoft Corporation | MIT |
+| System.Diagnostics.DiagnosticSource, System.IO.Pipelines, System.Security.Cryptography.ProtectedData, System.Text.Encodings.Web, System.Text.Json | 11.0.1 | Microsoft Corporation | MIT |
+| Microsoft Authentication Library: Microsoft.Identity.Client, Microsoft.Identity.Client.Extensions.Msal | 4.93.0 | Microsoft Corporation | MIT |
+| Microsoft.IdentityModel.Abstractions | 8.14.0 | Microsoft Corporation | MIT |
+| Ical.Net (https://github.com/ical-org/ical.net) | 5.2.4 | 2007-2026 ical-org | MIT |
+| YamlDotNet (https://github.com/aaubry/YamlDotNet) | 18.1.1 | Antoine Aubry and contributors | MIT |
+| Noda Time (https://nodatime.org) | 3.3.7 | The Noda Time Authors | Apache 2.0 |
+| Photino.NET (https://github.com/tryphotino/photino.NET) | 4.0.16 | 2025 TryPhotino | Apache 2.0 |
+| Photino.Native (https://github.com/tryphotino/photino.Native) | 4.0.22 | 2025 TryPhotino | Apache 2.0 |
+| WebView2Loader.dll, part of the Microsoft Edge WebView2 SDK, inside Photino.Native on Windows | | Microsoft Corporation | WebView2 SDK licence (BSD 3-clause style) |
 
-The settings window uses Photino.NET 4.0.16 and Photino.Native 4.0.22 by TryPhotino (https://github.com/tryphotino/photino.NET, https://github.com/tryphotino/photino.Native), licensed under the Apache License, Version 2.0. The licence text is below.
+The .NET runtime and the Microsoft libraries above contain code from other projects. Their notices are in `dotnet-THIRD-PARTY-NOTICES.txt` in the downloads that include the runtime, and at https://github.com/dotnet/runtime/blob/main/THIRD-PARTY-NOTICES.TXT.
 
-Copyright (C) 2025 TryPhotino (as stated in the Photino.NET package).
+## MIT License
+
+```text
+The MIT License (MIT)
+
+Copyright (c) the copyright holders listed in the table above
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+## Microsoft Edge WebView2 SDK licence (WebView2Loader.dll)
+
+```text
+Copyright (C) Microsoft Corporation. All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are
+met:
+
+   * Redistributions of source code must retain the above copyright
+notice, this list of conditions and the following disclaimer.
+   * Redistributions in binary form must reproduce the above
+copyright notice, this list of conditions and the following disclaimer
+in the documentation and/or other materials provided with the
+distribution.
+   * The name of Microsoft Corporation, or the names of its contributors
+may not be used to endorse or promote products derived from this
+software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+"AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+```
 
 ## Apache License, Version 2.0
 
