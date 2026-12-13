@@ -72,6 +72,24 @@ internal static class IcsComponentSplitter
         return text.Append(Constants.IcsEndPrefix).Append(Constants.VCalendarComponent).Append(Constants.IcsLineEnd).ToString();
     }
 
+    // The block's content lines, with each folded line joined to the line before it.
+    public static IReadOnlyList<string> UnfoldedLines(string block)
+    {
+        var lines = new List<string>();
+        foreach (var line in block.Split(LineBreaks, StringSplitOptions.None))
+        {
+            if (line.Length > 0 && line[0] is ' ' or '\t' && lines.Count > 0)
+            {
+                lines[^1] += line[1..];
+            }
+            else if (line.Length > 0)
+            {
+                lines.Add(line);
+            }
+        }
+        return lines;
+    }
+
     private static void AddBlock(string name, string block, List<string> zones, List<string> events)
     {
         if (name == Constants.VEventComponent)

@@ -203,6 +203,11 @@ public static class Constants
     public const char IcsParameterSeparator = ';';
     public const string IcsExDateProperty = "EXDATE";
     public const string IcsExRuleProperty = "EXRULE";
+    public const string IcsRDateProperty = "RDATE";
+    public const string IcsDurationProperty = "DURATION";
+    public const string IcsRawDateTimeFormat = "yyyyMMdd'T'HHmmss";
+    public const string IcsRawDateFormat = "yyyyMMdd";
+    public const char IcsUtcMarker = 'Z';
     public const int IcsZoneFirstYear = 1900;
     public const int IcsZoneLastYear = 2200;
     public const string VTimeZoneComponent = "VTIMEZONE";

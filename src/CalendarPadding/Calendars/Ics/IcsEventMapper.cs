@@ -19,6 +19,9 @@ public static class IcsEventMapper
     private const string TentativeStatus = "TENTATIVE";
     private const string TransparentValue = "TRANSPARENT";
     private static readonly NodaTime.Duration MaxUtcOffset = NodaTime.Duration.FromHours(Constants.MaxUtcOffsetHours);
+    private static readonly LocalDateTimePattern RawDateTimePattern =
+        LocalDateTimePattern.CreateWithInvariantCulture(Constants.IcsRawDateTimeFormat);
+    private static readonly LocalDatePattern RawDatePattern = LocalDatePattern.CreateWithInvariantCulture(Constants.IcsRawDateFormat);
     private static readonly HashSet<string> TimeProperties = new(StringComparer.OrdinalIgnoreCase)
     {
         Constants.IcsDtStartProperty, Constants.IcsDtEndProperty, Constants.IcsRecurrenceIdProperty
@@ -47,21 +50,26 @@ public static class IcsEventMapper
             () => MapCalendar(loaded, calendarKey, window, zone, logger, ownerEmail));
     }
 
-    // Text is the text the calendar was loaded from. UnreadableEvents counts the VEVENT blocks left out because they could
+    // Text is the text the calendar was loaded from. UnreadableEvents holds the VEVENT blocks left out because they could
     // not be parsed.
-    private sealed record LoadedCalendar(Ical.Net.Calendar Calendar, string Text, int UnreadableEvents);
+    private sealed record LoadedCalendar(Ical.Net.Calendar Calendar, string Text, IReadOnlyList<string> UnreadableEvents);
 
     // Loads the whole text, or when that fails, loads it again without the VEVENT blocks that fail to parse on their own.
     private static LoadedCalendar Load(string icsText)
     {
         try
         {
-            return new LoadedCalendar(LoadCalendar(icsText), icsText, 0);
+            return new LoadedCalendar(LoadCalendar(icsText), icsText, []);
         }
         catch (Exception e) when (IsParseError(e))
         {
             var parts = IcsComponentSplitter.Split(icsText);
-            var readable = parts.Events.Where(block => CanLoad(IcsComponentSplitter.Join([], [], [block]))).ToList();
+            var readable = new List<string>();
+            var unreadable = new List<string>();
+            foreach (var block in parts.Events)
+            {
+                (CanLoad(IcsComponentSplitter.Join([], [], [block])) ? readable : unreadable).Add(block);
+            }
             if (readable.Count == 0)
             {
                 throw new InvalidDataException(
@@ -73,7 +81,7 @@ public static class IcsEventMapper
             var text = IcsComponentSplitter.Join(parts.Header, parts.Zones, readable);
             try
             {
-                return new LoadedCalendar(LoadCalendar(text), text, parts.Events.Count - readable.Count);
+                return new LoadedCalendar(LoadCalendar(text), text, unreadable);
             }
             catch (Exception again) when (IsParseError(again))
             {
@@ -100,6 +108,59 @@ public static class IcsEventMapper
 
     private static bool IsParseError(Exception e) => e is SerializationException || IsReadError(e);
 
+    // True for a VEVENT block that could not be parsed when it repeats, has a DURATION or a start or end that can't be read,
+    // or has times that, read as UTC, may overlap the window.
+    private static bool UnparsedEventMayReachWindow(string block, Interval window)
+    {
+        Instant? start = null;
+        Instant? end = null;
+        foreach (var line in IcsComponentSplitter.UnfoldedLines(block))
+        {
+            var name = line[..Math.Max(0, line.IndexOfAny([Constants.IcsValueSeparator, Constants.IcsParameterSeparator]))];
+            if (name.Equals(Constants.IcsRRuleProperty, StringComparison.OrdinalIgnoreCase)
+                || name.Equals(Constants.IcsRDateProperty, StringComparison.OrdinalIgnoreCase)
+                || name.Equals(Constants.IcsDurationProperty, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+            if (name.Equals(Constants.IcsDtStartProperty, StringComparison.OrdinalIgnoreCase))
+            {
+                start = RawTime(line);
+                if (start is null)
+                {
+                    return true;
+                }
+            }
+            else if (name.Equals(Constants.IcsDtEndProperty, StringComparison.OrdinalIgnoreCase))
+            {
+                end = RawTime(line);
+                if (end is null)
+                {
+                    return true;
+                }
+            }
+        }
+        if (start is not { } from)
+        {
+            return true;
+        }
+        var to = end ?? from + NodaTime.Duration.FromDays(1);
+        return from < window.End + MaxUtcOffset && to > window.Start - MaxUtcOffset;
+    }
+
+    // The date or date-time after the last colon of a content line, read as UTC, or null when it can't be read.
+    private static Instant? RawTime(string line)
+    {
+        var value = line[(line.LastIndexOf(Constants.IcsValueSeparator) + 1)..].Trim().TrimEnd(Constants.IcsUtcMarker);
+        var dateTime = RawDateTimePattern.Parse(value);
+        if (dateTime.Success)
+        {
+            return dateTime.Value.InUtc().ToInstant();
+        }
+        var date = RawDatePattern.Parse(value);
+        return date.Success ? date.Value.AtStartOfDayInZone(DateTimeZone.Utc).ToInstant() : null;
+    }
+
     private static CalendarRead MapCalendar(
         LoadedCalendar loaded,
         string calendarKey,
@@ -111,7 +172,7 @@ public static class IcsEventMapper
         var calendar = loaded.Calendar;
         var icsText = loaded.Text;
         var events = new List<CalendarEvent>();
-        var skipped = loaded.UnreadableEvents;
+        var skipped = loaded.UnreadableEvents.Count(block => UnparsedEventMayReachWindow(block, window));
         var readableEvents = 0;
         var declaredUids = DeclaredUids(icsText);
         var sharedUids = SharedUids(calendar);

@@ -216,4 +216,52 @@ public sealed class IcsFeedReaderTests
             ],
             read.Events.Select(e => e.Start).Order().ToArray());
     }
+
+    private static string BrokenEventOn(string date, string extraLine = "") =>
+        Fixture("raw-newline.ics")
+            .Replace("DTSTART:20261209T150000Z", "DTSTART:" + date + "T150000Z")
+            .Replace("DTEND:20261209T160000Z", "DTEND:" + date + "T160000Z" + extraLine);
+
+    [Fact]
+    public async Task FeedReader_OldEventWithRawNewline_LeavesTheReadComplete()
+    {
+        var handler = new FakeHttpHandler((_, _) => FakeResponse.Ok(BrokenEventOn("20190109")));
+
+        var read = await Create(handler).ReadAsync(Window, CancellationToken.None);
+
+        Assert.True(read.Complete);
+        Assert.Equal(4, read.Events.Count);
+    }
+
+    [Fact]
+    public async Task FeedReader_BrokenEventEndingJustBeforeTheWindow_MakesTheReadIncomplete()
+    {
+        var handler = new FakeHttpHandler((_, _) => FakeResponse.Ok(BrokenEventOn("20261206")));
+
+        var read = await Create(handler).ReadAsync(Window, CancellationToken.None);
+
+        Assert.False(read.Complete);
+    }
+
+    [Theory]
+    [InlineData("\r\nRRULE:FREQ=WEEKLY")]
+    [InlineData("\r\nRDATE:20261210T150000Z")]
+    public async Task FeedReader_OldRepeatingEventWithRawNewline_MakesTheReadIncomplete(string repeat)
+    {
+        var handler = new FakeHttpHandler((_, _) => FakeResponse.Ok(BrokenEventOn("20190109", repeat)));
+
+        var read = await Create(handler).ReadAsync(Window, CancellationToken.None);
+
+        Assert.False(read.Complete);
+    }
+
+    [Fact]
+    public async Task FeedReader_BrokenEventWithUnreadableStart_MakesTheReadIncomplete()
+    {
+        var handler = new FakeHttpHandler((_, _) => FakeResponse.Ok(BrokenEventOn("2019")));
+
+        var read = await Create(handler).ReadAsync(Window, CancellationToken.None);
+
+        Assert.False(read.Complete);
+    }
 }
