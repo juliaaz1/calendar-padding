@@ -84,4 +84,45 @@ public sealed class IcsFeedReaderTests
 
         Assert.Equal("text/calendar", Assert.Single(Assert.Single(handler.Requests).Headers["Accept"]));
     }
+
+    private static string Fixture(string name) => File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Fixtures", name));
+
+    [Fact]
+    public async Task FeedReader_WebPageWithOkStatus_SaysTheLinkGaveAWebPage()
+    {
+        var handler = new FakeHttpHandler((_, _) => FakeResponse.Ok(Fixture("sign-in-page.html")));
+
+        var error = await Assert.ThrowsAsync<InvalidDataException>(() => Create(handler).ReadAsync(Window, CancellationToken.None));
+
+        Assert.Equal("The calendar link returned a web page instead of calendar data. Check the link in settings.", error.Message);
+    }
+
+    [Fact]
+    public async Task FeedReader_ByteOrderMarkAndBlankLinesBeforeTheCalendar_AreRead()
+    {
+        var handler = new FakeHttpHandler((_, _) => FakeResponse.Ok("﻿\r\n  \r\n" + Fixture("cancelled.ics")));
+
+        var events = (await Create(handler).ReadAsync(Window, CancellationToken.None)).Events;
+
+        Assert.Equal("kept-1@example.com", Assert.Single(events).Id);
+    }
+
+    [Fact]
+    public async Task FeedReader_EventWithRawNewlineInDescription_SkipsOnlyThatEventAndReadIsIncomplete()
+    {
+        var handler = new FakeHttpHandler((_, _) => FakeResponse.Ok(Fixture("raw-newline.ics")));
+
+        var read = await Create(handler).ReadAsync(Window, CancellationToken.None);
+
+        Assert.False(read.Complete);
+        Assert.DoesNotContain(read.Events, e => e.Id.StartsWith("broken-1", StringComparison.Ordinal));
+        Assert.Equal(
+            [
+                Instant.FromUtc(2026, 12, 8, 3, 30),
+                Instant.FromUtc(2026, 12, 10, 15, 0),
+                Instant.FromUtc(2026, 12, 11, 17, 0),
+                Instant.FromUtc(2026, 12, 12, 15, 0)
+            ],
+            read.Events.Select(e => e.Start).Order().ToArray());
+    }
 }

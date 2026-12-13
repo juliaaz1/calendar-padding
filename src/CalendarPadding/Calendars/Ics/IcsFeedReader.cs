@@ -12,6 +12,8 @@ public sealed class IcsFeedReader(
     ILogger<IcsFeedReader> logger,
     string? ownerEmail = null) : ICalendarReader
 {
+    private static readonly char[] LeadingBlanks = ['\uFEFF', ' ', '\t', '\r', '\n'];
+
     private readonly ILogger<IcsFeedReader> _logger = logger;
 
     public string Key { get; } = key;
@@ -22,10 +24,14 @@ public sealed class IcsFeedReader(
         request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue(Constants.IcsAcceptType));
         using var response = await http.SendAsync(request, ct);
         response.EnsureSuccessStatusCode();
-        var text = await ReadLimits.ReadBodyAsync(response.Content, Constants.MaxCalendarResponseBytes, ct);
-        if (string.IsNullOrWhiteSpace(text))
+        var text = (await ReadLimits.ReadBodyAsync(response.Content, Constants.MaxCalendarResponseBytes, ct)).TrimStart(LeadingBlanks);
+        if (text.Length == 0)
         {
             throw new InvalidDataException("The ICS feed returned an empty body.");
+        }
+        if (!text.StartsWith(Constants.IcsCalendarStart, StringComparison.OrdinalIgnoreCase))
+        {
+            throw new InvalidDataException(Constants.IcsNotACalendarMessage);
         }
 
         var read = IcsEventMapper.Map(text, Key, window, zone, _logger, ownerEmail);

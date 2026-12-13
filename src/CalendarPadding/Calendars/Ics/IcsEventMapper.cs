@@ -3,6 +3,8 @@ using CalendarEvent = CalendarPadding.Planning.CalendarEvent;
 using IcalEvent = Ical.Net.CalendarComponents.CalendarEvent;
 using IcalPeriod = Ical.Net.DataTypes.Period;
 using Ical.Net.DataTypes;
+using System.Globalization;
+using System.Runtime.Serialization;
 using System.Text;
 using Microsoft.Extensions.Logging;
 using NodaTime;
@@ -39,22 +41,77 @@ public static class IcsEventMapper
         {
             return new CalendarRead([], true);
         }
-        var calendar = Ical.Net.Calendar.Load(icsText)
-            ?? throw new FormatException("The text is not an iCalendar document.");
-        return IcsTimeZones.WithFeedZones(calendar.TimeZones, () => MapCalendar(calendar, icsText, calendarKey, window, zone, logger, ownerEmail));
+        var loaded = Load(icsText);
+        return IcsTimeZones.WithFeedZones(
+            loaded.Calendar.TimeZones,
+            () => MapCalendar(loaded, calendarKey, window, zone, logger, ownerEmail));
     }
 
+    // Text is the text the calendar was loaded from. UnreadableEvents counts the VEVENT blocks left out because they could
+    // not be parsed.
+    private sealed record LoadedCalendar(Ical.Net.Calendar Calendar, string Text, int UnreadableEvents);
+
+    // Loads the whole text, or when that fails, loads it again without the VEVENT blocks that fail to parse on their own.
+    private static LoadedCalendar Load(string icsText)
+    {
+        try
+        {
+            return new LoadedCalendar(LoadCalendar(icsText), icsText, 0);
+        }
+        catch (Exception e) when (IsParseError(e))
+        {
+            var parts = IcsComponentSplitter.Split(icsText);
+            var readable = parts.Events.Where(block => CanLoad(IcsComponentSplitter.Join([], [], [block]))).ToList();
+            if (readable.Count == 0)
+            {
+                throw new InvalidDataException(
+                    parts.Events.Count == 0
+                        ? Constants.IcsUnreadableMessage
+                        : string.Format(CultureInfo.InvariantCulture, Constants.IcsNoEventReadableFormat, parts.Events.Count),
+                    e);
+            }
+            var text = IcsComponentSplitter.Join(parts.Header, parts.Zones, readable);
+            try
+            {
+                return new LoadedCalendar(LoadCalendar(text), text, parts.Events.Count - readable.Count);
+            }
+            catch (Exception again) when (IsParseError(again))
+            {
+                throw new InvalidDataException(Constants.IcsUnreadableMessage, again);
+            }
+        }
+    }
+
+    private static Ical.Net.Calendar LoadCalendar(string text) =>
+        Ical.Net.Calendar.Load(text) ?? throw new FormatException("The text is not an iCalendar document.");
+
+    private static bool CanLoad(string text)
+    {
+        try
+        {
+            LoadCalendar(text);
+            return true;
+        }
+        catch (Exception e) when (IsParseError(e))
+        {
+            return false;
+        }
+    }
+
+    private static bool IsParseError(Exception e) => e is SerializationException || IsReadError(e);
+
     private static CalendarRead MapCalendar(
-        Ical.Net.Calendar calendar,
-        string icsText,
+        LoadedCalendar loaded,
         string calendarKey,
         Interval window,
         DateTimeZone zone,
         ILogger? logger,
         string? ownerEmail)
     {
+        var calendar = loaded.Calendar;
+        var icsText = loaded.Text;
         var events = new List<CalendarEvent>();
-        var skipped = 0;
+        var skipped = loaded.UnreadableEvents;
         var readableEvents = 0;
         var declaredUids = DeclaredUids(icsText);
         var sharedUids = SharedUids(calendar);
@@ -128,7 +185,7 @@ public static class IcsEventMapper
         }
         if (skipped > 0 && readableEvents == 0)
         {
-            throw new InvalidDataException($"None of the {skipped} ICS events could be read.");
+            throw new InvalidDataException(string.Format(CultureInfo.InvariantCulture, Constants.IcsNoEventReadableFormat, skipped));
         }
         if (skipped > 0)
         {

@@ -190,6 +190,15 @@ public static class Constants
     public const string IcsExRuleProperty = "EXRULE";
     public const int IcsZoneFirstYear = 1900;
     public const int IcsZoneLastYear = 2200;
+    public const string VTimeZoneComponent = "VTIMEZONE";
+    public const string IcsBeginPrefix = "BEGIN:";
+    public const string IcsEndPrefix = "END:";
+    public const string IcsLineEnd = "\r\n";
+    public const string IcsCalendarStart = IcsBeginPrefix + VCalendarComponent;
+    public const string IcsNotACalendarMessage =
+        "The calendar link returned a web page instead of calendar data. Check the link in settings.";
+    public const string IcsUnreadableMessage = "The calendar's data could not be read. Check the link in settings.";
+    public const string IcsNoEventReadableFormat = "None of the {0} ICS events could be read.";
     public const int DaysPerWeek = 7;
     public const int BytesPerMegabyte = 1024 * 1024;
     public const long MaxCalendarResponseBytes = 20L * BytesPerMegabyte;

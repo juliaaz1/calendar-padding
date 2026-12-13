@@ -190,6 +190,23 @@ public sealed class IcsEventMapperTests
         "BEGIN:VEVENT\r\nUID:gone-2@example.com\r\nDTSTAMP:20261101T000000Z\r\nDTSTART:20261211T150000Z\r\nDTEND:20261211T160000Z\r\nSTATUS:CANCELLED\r\nEND:VEVENT\r\n";
 
     [Fact]
+    public void Map_TwoCalendarsInOneText_ReadsTheEventsOfBoth()
+    {
+        var read = IcsEventMapper.Map(Calendar(GoodEvent) + Calendar(CancelledEvent.Replace("STATUS:CANCELLED\r\n", "")), "ics1", Week, Zone);
+
+        Assert.True(read.Complete);
+        Assert.Equal(["gone-2@example.com", "good-2@example.com"], read.Events.Select(e => e.Id).Order().ToArray());
+    }
+
+    [Fact]
+    public void Map_EveryEventHasABadLine_Throws()
+    {
+        var bad = GoodEvent.Replace("END:VEVENT", "DESCRIPTION:Line one\r\nline two\r\nEND:VEVENT");
+
+        Assert.Throws<InvalidDataException>(() => IcsEventMapper.Map(Calendar(bad, bad), "ics1", Week, Zone));
+    }
+
+    [Fact]
     public void Map_EventWithoutUid_SkippedWhenOthersMap()
     {
         var events = IcsEventMapper.Map(Calendar(NoUidEvent, GoodEvent), "ics1", Week, Zone).Events;
