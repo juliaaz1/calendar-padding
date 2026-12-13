@@ -1372,6 +1372,24 @@ public sealed class PaddingRunnerTests
     }
 
     [Fact]
+    public async Task RunOnce_KeepFreePlacedWhileItsWindowIsUnderway_StartsOnAWholeMinute()
+    {
+        var work = new FakeWorkCalendar();
+        var clock = new FakeClock(Local("2026-12-07 12:10") + Duration.FromMilliseconds(23_400));
+        var runner = KeepFreeRunnerAt(clock, NullLogger<PaddingRunner>.Instance, work, LunchRule());
+
+        var first = await runner.RunOnceAsync(false, CancellationToken.None);
+        clock.AdvanceSeconds(20);
+        var second = await runner.RunOnceAsync(false, CancellationToken.None);
+
+        var today = KeepFreeBlocks(work).First();
+        Assert.Equal(Local("2026-12-07 12:11"), today.Start);
+        Assert.Equal(Local("2026-12-07 13:11"), today.End);
+        Assert.Equal(3, first.Created);
+        Assert.Equal(new RunResult(0, 0, 0, false, null), second);
+    }
+
+    [Fact]
     public async Task RunOnce_MeetingAddedToNoMeetingDay_ChangesOnlyTheBlocksOfThatGap()
     {
         var work = new FakeWorkCalendar();

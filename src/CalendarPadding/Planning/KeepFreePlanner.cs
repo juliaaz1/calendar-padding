@@ -96,7 +96,8 @@ internal static class KeepFreePlanner
 
         var prefer = At(span.Date, span.Rule.Prefer, zone);
         Instant? best = null;
-        var free = now > span.Start ? taken.Append(new Interval(span.Start, now)).ToList() : taken;
+        var from = NextWholeMinute(now);
+        var free = from > span.Start ? taken.Append(new Interval(span.Start, from)).ToList() : taken;
         foreach (var gap in FreeGaps(span, free).Where(g => g.Duration >= length))
         {
             var start = Instant.Max(gap.Start, Instant.Min(prefer, gap.End - length));
@@ -164,6 +165,17 @@ internal static class KeepFreePlanner
     }
 
     private static Duration Distance(Instant a, Instant b) => a > b ? a - b : b - a;
+
+    // now rounded up to a whole minute.
+    private static Instant NextWholeMinute(Instant now)
+    {
+        var past = now.ToUnixTimeTicks() % NodaConstants.TicksPerMinute;
+        if (past < 0)
+        {
+            past += NodaConstants.TicksPerMinute;
+        }
+        return past == 0 ? now : now + Duration.FromTicks(NodaConstants.TicksPerMinute - past);
+    }
 
     private static Instant At(LocalDate date, LocalTime time, DateTimeZone zone) =>
         date.At(time).InZoneLeniently(zone).ToInstant();
