@@ -46,6 +46,8 @@ public static class BridgeConstants
 
     public const string UnknownRequest = "Unknown request.";
     public const string BadRequest = "The request could not be read.";
+    public const string NotFromThePage = "The request did not come from the settings page.";
+    public const int NonceBytes = 32;
     public const string SignInCancelled = "Sign-in cancelled";
     public const string SignInBusy = "Another sign-in is still open.";
     public const string SignInFailed = "Sign-in failed: {0}";

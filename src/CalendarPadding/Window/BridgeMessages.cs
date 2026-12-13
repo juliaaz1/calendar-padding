@@ -8,6 +8,8 @@ internal sealed class BridgeRequest
 {
     public long? Id { get; set; }
     public string? Type { get; set; }
+    // The nonce the page was served with.
+    public string? Nonce { get; set; }
     public string? Key { get; set; }
     public SettingsDocument? Document { get; set; }
     // UTC ticks as text, as the open, save and startFromDefaults replies gave them.

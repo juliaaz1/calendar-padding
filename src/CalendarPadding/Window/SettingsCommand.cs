@@ -25,6 +25,7 @@ internal static class SettingsCommand
         Func<string, string?> getEnv = Environment.GetEnvironmentVariable;
         var paths = BridgePaths.Resolve(getEnv, Environment.CurrentDirectory, Environment.ProcessPath);
         var stores = new TokenStoreFactory(getEnv, loggerFactory.CreateLogger<TokenStoreFactory>());
+        var nonce = BridgeNonce.Create();
         var bridge = new SettingsBridge(
             paths,
             SystemClock.Instance,
@@ -35,14 +36,15 @@ internal static class SettingsCommand
                 paths, new ServiceProcess(), BackgroundStart.ForThisSystem(), (exe, args) => LaunchedProcess.From(HiddenLaunch.Launch(exe, args))),
             new WorkCalendarBlocks(stores, getEnv, paths.SettingsFile, loggerFactory, SystemClock.Instance),
             new GoogleClientSecretStore(stores),
-            getEnv);
+            getEnv,
+            nonce);
         if (!openedByDoubleClick)
         {
-            return SettingsWindow.Run(bridge.HandleAsync, () => bridge.HasUnsavedChanges, selfTest);
+            return SettingsWindow.Run(bridge.HandleAsync, () => bridge.HasUnsavedChanges, nonce, selfTest);
         }
         var errors = new StringWriter();
         Console.SetError(errors);
-        var exitCode = SettingsWindow.Run(bridge.HandleAsync, () => bridge.HasUnsavedChanges, selfTest);
+        var exitCode = SettingsWindow.Run(bridge.HandleAsync, () => bridge.HasUnsavedChanges, nonce, selfTest);
         var text = errors.ToString().Trim();
         if (exitCode != Constants.ExitOk && text.Length > 0)
         {

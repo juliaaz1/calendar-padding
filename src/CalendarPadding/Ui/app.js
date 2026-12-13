@@ -811,7 +811,20 @@
 
     // Starting up.
 
+    // Stops links and files dropped on the window from opening in it. Text can still be dropped into a text box.
+    function refuseDrop(e) {
+        const files = !!e.dataTransfer && Array.prototype.indexOf.call(e.dataTransfer.types || [], 'Files') >= 0;
+        if (files || !D.isTextInput(e.target)) {
+            e.preventDefault();
+            if (e.dataTransfer) {
+                e.dataTransfer.dropEffect = 'none';
+            }
+        }
+    }
+
     async function start() {
+        doc.addEventListener('dragover', refuseDrop);
+        doc.addEventListener('drop', refuseDrop);
         doc.getElementById('save').addEventListener('click', function () { save(); });
         B.on('closeRequested', askBeforeClosing);
         doc.addEventListener('focusout', function () {

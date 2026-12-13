@@ -15,6 +15,8 @@ public static class WindowConstants
     public const string RootPath = "index.html";
     public const string ResourcePrefix = "CalendarPadding.Ui.";
     public const string MessageTypeProperty = "type";
+    public const string NonceProperty = "nonce";
+    public const string NoncePlaceholder = "{{bridge-nonce}}";
     public const string MessageTypeDone = "done";
     public const string MessageTypeDirty = "dirty";
     public const string MessageTypeClose = "close";

@@ -9,7 +9,8 @@ using NodaTime.Text;
 namespace CalendarPadding.Window;
 
 // Answers the settings page's messages. Each request is JSON {id, type, ...}; each reply is {id, ok, error?, ...}.
-// processEnv reads this computer's environment variables. startWait is how long start waits to see the service run.
+// processEnv reads this computer's environment variables. nonce is the value the page was served with; requests without it
+// are refused. startWait is how long start waits to see the service run.
 internal sealed class SettingsBridge(
     BridgePaths paths,
     IClock clock,
@@ -18,6 +19,7 @@ internal sealed class SettingsBridge(
     IBlockOperations blocks,
     GoogleClientSecretStore googleSecret,
     Func<string, string?> processEnv,
+    string nonce,
     TimeSpan? startWait = null)
 {
     private static readonly InstantPattern StatusTime = InstantPattern.CreateWithInvariantCulture(Constants.StatusTimeFormat);
@@ -40,8 +42,8 @@ internal sealed class SettingsBridge(
         {
             request = null;
         }
-        var reply = request is null
-            ? Failed(BridgeConstants.BadRequest)
+        var reply = request is null ? Failed(BridgeConstants.BadRequest)
+            : !BridgeNonce.Matches(nonce, request.Nonce) ? Failed(BridgeConstants.NotFromThePage)
             : await AnswerAsync(request, ct);
         reply.Id = request?.Id;
         return JsonSerializer.Serialize(reply, BridgeJsonContext.Default.BridgeReply);

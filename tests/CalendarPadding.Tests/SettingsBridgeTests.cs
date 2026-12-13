@@ -11,6 +11,7 @@ public sealed class SettingsBridgeTests : IDisposable
 {
     private const string ValidYaml = "timeZone: Europe/London\nrules:\n  - meetings: true\n    before: 10\n    after: 10\n";
     private const string Secret = "g-secret-value-123";
+    private const string Nonce = "0123456789abcdef0123456789abcdef";
 
     private readonly string _dir = Path.Combine(Path.GetTempPath(), "pad-" + Guid.NewGuid().ToString("N"));
     private readonly FakeClock _clock = new(Instant.FromUtc(2026, 12, 10, 15, 30));
@@ -44,13 +45,37 @@ public sealed class SettingsBridgeTests : IDisposable
             _blocks,
             new GoogleClientSecretStore(TestTokenStores.Create(_ => null, protectionAvailable: true, _stores)),
             _env.GetValueOrDefault,
+            Nonce,
             startWait ?? TimeSpan.FromMilliseconds(300));
 
-    private static async Task<JsonElement> Send(SettingsBridge bridge, string json, CancellationToken ct = default)
+    // Sends json with the page's nonce added when it is a JSON object.
+    private static Task<JsonElement> Send(SettingsBridge bridge, string json, CancellationToken ct = default) =>
+        SendRaw(bridge, WithNonce(json), ct);
+
+    private static async Task<JsonElement> SendRaw(SettingsBridge bridge, string json, CancellationToken ct = default)
     {
         var reply = await bridge.HandleAsync(json, ct);
         using var document = JsonDocument.Parse(reply);
         return document.RootElement.Clone();
+    }
+
+    private static string WithNonce(string json)
+    {
+        System.Text.Json.Nodes.JsonNode? node;
+        try
+        {
+            node = System.Text.Json.Nodes.JsonNode.Parse(json);
+        }
+        catch (JsonException)
+        {
+            return json;
+        }
+        if (node is not System.Text.Json.Nodes.JsonObject message)
+        {
+            return json;
+        }
+        message["nonce"] = Nonce;
+        return message.ToJsonString();
     }
 
     private static string Text(JsonElement reply, string name) => reply.GetProperty(name).GetString()!;
@@ -78,6 +103,68 @@ public sealed class SettingsBridgeTests : IDisposable
 
         AssertOk(reply, 1);
         Assert.Equal("hello", Text(reply, "type"));
+    }
+
+    [Fact]
+    public async Task RequestWithoutTheNonce_IsRefused()
+    {
+        var bridge = Bridge();
+
+        AssertError(await SendRaw(bridge, """{"id":1,"type":"open"}"""), 1, BridgeConstants.NotFromThePage);
+        AssertError(await SendRaw(bridge, """{"id":2,"type":"open","nonce":"0123456789abcdef0123456789abcdee"}"""), 2,
+            BridgeConstants.NotFromThePage);
+        AssertError(await SendRaw(bridge, """{"id":3,"type":"open","nonce":""}"""), 3, BridgeConstants.NotFromThePage);
+        AssertError(await SendRaw(bridge, """{"id":4,"type":"dirty","dirty":true}"""), 4, BridgeConstants.NotFromThePage);
+        Assert.False(bridge.HasUnsavedChanges);
+    }
+
+    [Fact]
+    public async Task RequestWithoutTheNonce_SavesNothing()
+    {
+        File.WriteAllText(SettingsPath, ValidYaml);
+        var lastWrite = File.GetLastWriteTimeUtc(SettingsPath).Ticks;
+
+        var reply = await SendRaw(Bridge(),
+            $$$"""{"id":5,"type":"save","expectedLastWrite":"{{{lastWrite}}}","document":{"timeZone":"Europe/Paris"}}""");
+
+        AssertError(reply, 5, BridgeConstants.NotFromThePage);
+        Assert.Equal(ValidYaml, File.ReadAllText(SettingsPath));
+    }
+
+    [Fact]
+    public void Nonce_IsLongRandomHex()
+    {
+        var first = BridgeNonce.Create();
+        var second = BridgeNonce.Create();
+
+        Assert.Matches("^[0-9a-f]{64}$", first);
+        Assert.NotEqual(first, second);
+        Assert.True(BridgeNonce.Matches(first, first));
+        Assert.False(BridgeNonce.Matches(first, second));
+        Assert.False(BridgeNonce.Matches(first, null));
+        Assert.False(BridgeNonce.Matches(first, first[..^1]));
+    }
+
+    [Fact]
+    public void Page_CarriesTheNonce()
+    {
+        using var stream = SettingsWindow.OpenResource(
+            typeof(SettingsWindow).Assembly, "app://ui/index.html", Nonce, out var contentType);
+
+        var html = new StreamReader(stream!).ReadToEnd();
+        Assert.Equal("text/html", contentType);
+        Assert.Contains($"""<meta name="bridge-nonce" content="{Nonce}">""", html);
+        Assert.DoesNotContain(WindowConstants.NoncePlaceholder, html);
+    }
+
+    [Fact]
+    public void OtherFiles_AreServedUnchanged()
+    {
+        using var stream = SettingsWindow.OpenResource(typeof(SettingsWindow).Assembly, "app://ui/bridge.js", Nonce, out var contentType);
+
+        var script = new StreamReader(stream!).ReadToEnd();
+        Assert.Equal("text/javascript", contentType);
+        Assert.DoesNotContain(Nonce, script);
     }
 
     [Fact]
@@ -410,6 +497,7 @@ public sealed class SettingsBridgeTests : IDisposable
             paths, _clock, new SignInCoordinator(_signIns, TimeSpan.FromMinutes(5)), service, _blocks,
             new GoogleClientSecretStore(TestTokenStores.Create(_ => null, protectionAvailable: true, _stores)),
             _env.GetValueOrDefault,
+            Nonce,
             TimeSpan.FromMilliseconds(300));
     }
 
@@ -781,6 +869,7 @@ public sealed class SettingsBridgeTests : IDisposable
             paths, _clock, new SignInCoordinator(_signIns, TimeSpan.FromMinutes(5)), service, _blocks,
             new GoogleClientSecretStore(TestTokenStores.Create(_ => null, protectionAvailable: true, _stores)),
             _env.GetValueOrDefault,
+            Nonce,
             TimeSpan.FromMilliseconds(300));
     }
 
@@ -931,11 +1020,11 @@ public sealed class SettingsBridgeTests : IDisposable
     {
         var bridge = Bridge();
 
-        var set = await bridge.HandleAsync($$"""{"id":57,"type":"setGoogleSecret","secret":"{{Secret}}"}""", default);
-        var open = await bridge.HandleAsync("""{"id":58,"type":"open"}""", default);
+        var set = await bridge.HandleAsync(WithNonce($$"""{"id":57,"type":"setGoogleSecret","secret":"{{Secret}}"}"""), default);
+        var open = await bridge.HandleAsync(WithNonce("""{"id":58,"type":"open"}"""), default);
         var stored = _stores.Stores[Constants.GoogleClientSecretItem + Constants.ProtectedTokenFileExtension];
         var storedText = System.Text.Encoding.UTF8.GetString(stored.Data!);
-        var clear = await bridge.HandleAsync("""{"id":59,"type":"clearGoogleSecret"}""", default);
+        var clear = await bridge.HandleAsync(WithNonce("""{"id":59,"type":"clearGoogleSecret"}"""), default);
         var reopened = await Send(bridge, """{"id":60,"type":"open"}""");
 
         Assert.Equal(Secret, storedText);
