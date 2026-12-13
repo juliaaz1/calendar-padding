@@ -89,11 +89,14 @@ public sealed class ServiceProcess(IProcessLookup processes, IInstanceState inst
     {
     }
 
-    public bool IsRunning(string dataDir) => FindProcessId(dataDir) is not null;
+    public bool IsRunning(string dataDir) => FindProcessId(dataDir, _serviceName) is not null;
 
-    public bool TryStop(string dataDir)
+    public bool TryStop(string dataDir) => TryStop(dataDir, _serviceName);
+
+    // Stops the service that holds dataDir when its process is named serviceName.
+    public bool TryStop(string dataDir, string serviceName)
     {
-        var processId = FindProcessId(dataDir);
+        var processId = FindProcessId(dataDir, serviceName);
         if (processId is null)
         {
             return false;
@@ -101,7 +104,7 @@ public sealed class ServiceProcess(IProcessLookup processes, IInstanceState inst
         return processes.Terminate(processId.Value);
     }
 
-    private int? FindProcessId(string dataDir)
+    private int? FindProcessId(string dataDir, string serviceName)
     {
         if (!instance.IsHeld(dataDir))
         {
@@ -113,6 +116,6 @@ public sealed class ServiceProcess(IProcessLookup processes, IInstanceState inst
             return null;
         }
         var name = processes.NameOf(processId.Value);
-        return OwnExe.IsNamed(name, _serviceName) ? processId : null;
+        return OwnExe.IsNamed(name, serviceName) ? processId : null;
     }
 }

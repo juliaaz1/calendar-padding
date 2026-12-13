@@ -6,22 +6,32 @@ namespace CalendarPadding.Window;
 internal sealed record BridgePaths(
     string SettingsFile, string DataFolder, string ServiceDataFolder, string? ExePath, string? BackgroundUnavailableReason)
 {
-    // Resolves the window's paths against currentDirectory and the service's paths against the program's folder.
-    public static BridgePaths Resolve(Func<string, string?> getEnv, string currentDirectory, string? exePath)
+    private static readonly string[] PathVariables = [Constants.SettingsPathEnv, Constants.DataDirEnv];
+
+    // Resolves the window's paths with getEnv against currentDirectory, and the service's paths with serviceEnv against the
+    // program's folder. serviceEnv is the environment the service started at sign-in gets, getEnv when not given.
+    public static BridgePaths Resolve(
+        Func<string, string?> getEnv, string currentDirectory, string? exePath, Func<string, string?>? serviceEnv = null)
     {
-        var settingsSetting = getEnv(Constants.SettingsPathEnv) ?? Constants.DefaultSettingsPath;
-        var dataSetting = getEnv(Constants.DataDirEnv) ?? Constants.DefaultDataDir;
-        var settingsFile = Path.GetFullPath(settingsSetting, currentDirectory);
-        var dataFolder = Path.GetFullPath(dataSetting, currentDirectory);
+        serviceEnv ??= getEnv;
+        var settingsFile = Path.GetFullPath(getEnv(Constants.SettingsPathEnv) ?? Constants.DefaultSettingsPath, currentDirectory);
+        var dataFolder = Path.GetFullPath(getEnv(Constants.DataDirEnv) ?? Constants.DefaultDataDir, currentDirectory);
         var exeDir = exePath is null ? null : Path.GetDirectoryName(Path.GetFullPath(exePath));
         if (exeDir is null)
         {
             return new BridgePaths(settingsFile, dataFolder, dataFolder, null, BridgeConstants.ExeUnknown);
         }
-        var serviceSettings = Path.GetFullPath(settingsSetting, exeDir);
-        var serviceData = Path.GetFullPath(dataSetting, exeDir);
-        var reason = SamePath(settingsFile, serviceSettings) && SamePath(dataFolder, serviceData)
-            ? null
+        var serviceSettings = Path.GetFullPath(serviceEnv(Constants.SettingsPathEnv) ?? Constants.DefaultSettingsPath, exeDir);
+        var serviceData = Path.GetFullPath(serviceEnv(Constants.DataDirEnv) ?? Constants.DefaultDataDir, exeDir);
+        if (SamePath(settingsFile, serviceSettings) && SamePath(dataFolder, serviceData))
+        {
+            return new BridgePaths(settingsFile, dataFolder, serviceData, exePath, null);
+        }
+        var onlyHere = PathVariables
+            .Where(name => !string.IsNullOrWhiteSpace(getEnv(name)) && string.IsNullOrWhiteSpace(serviceEnv(name)))
+            .ToList();
+        var reason = onlyHere.Count > 0
+            ? EnvironmentText.PathsOnlyInWindow(onlyHere)
             : string.Format(BridgeConstants.BackgroundElsewhere, exeDir);
         return new BridgePaths(settingsFile, dataFolder, serviceData, exePath, reason);
     }

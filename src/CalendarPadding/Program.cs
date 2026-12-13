@@ -65,6 +65,10 @@ if (command == Constants.CommandRun && args.Contains(BackgroundConstants.HiddenF
     HiddenLaunch.Start(exePath, [Constants.CommandRun]);
     return Constants.ExitOk;
 }
+if (command == Constants.CommandRun && args.Contains(BackgroundConstants.HiddenFlag) && !OperatingSystem.IsWindows())
+{
+    UnixSession.Detach();
+}
 
 var dataDir = Environment.GetEnvironmentVariable(Constants.DataDirEnv) ?? Constants.DefaultDataDir;
 using var loggerFactory = LoggerFactory.Create(b =>

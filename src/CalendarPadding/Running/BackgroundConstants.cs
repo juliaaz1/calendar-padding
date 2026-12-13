@@ -12,6 +12,7 @@ public static class BackgroundConstants
     public const string RunKeyCommandFormat = "\"{0}\" {1} {2}";
     public const char CommandQuote = '"';
     public const char CommandSeparator = ' ';
+    public const char Tab = '\t';
 
     public const string MutexNamePrefix = @"Local\calendar-padding-";
     public const int MutexHashChars = 16;
@@ -19,6 +20,10 @@ public static class BackgroundConstants
     public const string PidFileName = "run.pid";
     public const int StopWaitMilliseconds = 5000;
     public const int SigTerm = 15;
+    public const string EntryNewLine = "\n";
+    public const string NullDevice = "/dev/null";
+    public const string VariablePrefix = "PAD_";
+    public const string VariableNamePattern = "^[A-Za-z_][A-Za-z0-9_]*$";
     public const int PollSliceSeconds = 15;
     public const int ServiceLockAttempts = 5;
     public const int ServiceLockRetryMilliseconds = 200;
@@ -31,12 +36,22 @@ public static class BackgroundConstants
     public const string LaunchctlCommand = "launchctl";
     public const string LaunchctlBootstrap = "bootstrap";
     public const string LaunchctlBootout = "bootout";
+    public const string LaunchctlKickstart = "kickstart";
+    public const string LaunchctlServiceSeparator = "/";
     public const string LaunchctlDomainFormat = "gui/{0}";
     public const string PlistDict = "dict";
     public const string PlistKey = "key";
     public const string PlistProgramArguments = "ProgramArguments";
     public const string PlistArray = "array";
     public const string PlistString = "string";
+    public const string PlistEnvironmentVariables = "EnvironmentVariables";
+    public const string PlistEnvironmentStart = "  <key>EnvironmentVariables</key>\n  <dict>\n";
+    public const string PlistEnvironmentItemFormat = "    <key>{0}</key>\n    <string>{1}</string>\n";
+    public const string PlistEnvironmentEnd = "  </dict>\n";
+    public const string CarriageReturn = "\r";
+    public const string CarriageReturnReference = "&#13;";
+    public const string VariableNotStorable =
+        "The environment variable {0} holds characters that Run in the background can't pass on. Change its value and try again.";
     public const string PlistFormat = """
         <?xml version="1.0" encoding="UTF-8"?>
         <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -51,7 +66,7 @@ public static class BackgroundConstants
           </array>
           <key>WorkingDirectory</key>
           <string>{2}</string>
-          <key>RunAtLoad</key>
+        {3}  <key>RunAtLoad</key>
           <true/>
           <key>KeepAlive</key>
           <dict>
@@ -74,6 +89,15 @@ public static class BackgroundConstants
     public const string SystemctlNow = "--now";
     public const string SystemctlDaemonReload = "daemon-reload";
     public const string SystemctlRestart = "restart";
+    public const string SystemctlStart = "start";
+    public const string SystemdEnvironmentFileName = "calendar-padding.env";
+    public const string SystemdEnvironmentFilePrefix = "EnvironmentFile=";
+    public const char OptionalFileMark = '-';
+    public const string SystemdEnvironmentFileHeader = "# Environment for calendar-padding.service, written by the calendar padding settings window.";
+    public const char Assignment = '=';
+    public const char CommentMark = '#';
+    public const char LineFeed = '\n';
+    public const string DoubleQuoteEscapes = "\\\"`$";
     public const string SystemdExecStartPrefix = "ExecStart=";
     public const string Backslash = "\\";
     public const string EscapedBackslash = "\\\\";
@@ -93,7 +117,7 @@ public static class BackgroundConstants
         [Service]
         ExecStart="{0}" run
         WorkingDirectory={1}
-        Restart=on-failure
+        {2}Restart=on-failure
         RestartSec=60
         RestartPreventExitStatus=1
 

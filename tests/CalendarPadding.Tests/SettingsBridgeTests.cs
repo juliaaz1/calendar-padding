@@ -1047,6 +1047,165 @@ public sealed class SettingsBridgeTests : IDisposable
     }
 
     [Fact]
+    public void Paths_AbsolutePathSetOnlyForTheWindow_BlocksBackgroundNamingTheVariable()
+    {
+        var exeDir = Path.Combine(_dir, "app");
+        var env = new Dictionary<string, string> { [Constants.SettingsPathEnv] = Path.Combine(_dir, "my.yaml") };
+
+        var paths = BridgePaths.Resolve(env.GetValueOrDefault, exeDir, Path.Combine(exeDir, "calendar-padding.exe"), _ => null);
+
+        Assert.Equal(Path.Combine(exeDir, "data"), paths.ServiceDataFolder);
+        Assert.Equal(EnvironmentText.PathsOnlyInWindow([Constants.SettingsPathEnv]), paths.BackgroundUnavailableReason);
+        Assert.Contains("setx PAD_SETTINGS", paths.BackgroundUnavailableReason);
+    }
+
+    [Fact]
+    public void Paths_AbsolutePathsSavedForTheUser_AllowBackground()
+    {
+        var exeDir = Path.Combine(_dir, "app");
+        var env = new Dictionary<string, string>
+        {
+            [Constants.SettingsPathEnv] = Path.Combine(_dir, "my.yaml"),
+            [Constants.DataDirEnv] = Path.Combine(_dir, "store")
+        };
+
+        var paths = BridgePaths.Resolve(env.GetValueOrDefault, Path.Combine(_dir, "elsewhere"), Path.Combine(exeDir, "calendar-padding.exe"), env.GetValueOrDefault);
+
+        Assert.Null(paths.BackgroundUnavailableReason);
+        Assert.Equal(Path.Combine(_dir, "store"), paths.ServiceDataFolder);
+    }
+
+    [Fact]
+    public void Paths_SavedDataFolderDiffersFromTheWindows_UsesTheSavedOne()
+    {
+        var exeDir = Path.Combine(_dir, "app");
+        var window = new Dictionary<string, string> { [Constants.DataDirEnv] = Path.Combine(_dir, "mine") };
+        var saved = new Dictionary<string, string> { [Constants.DataDirEnv] = Path.Combine(_dir, "theirs") };
+
+        var paths = BridgePaths.Resolve(window.GetValueOrDefault, exeDir, Path.Combine(exeDir, "calendar-padding.exe"), saved.GetValueOrDefault);
+
+        Assert.Equal(Path.Combine(_dir, "theirs"), paths.ServiceDataFolder);
+        Assert.Equal(string.Format(BridgeConstants.BackgroundElsewhere, exeDir), paths.BackgroundUnavailableReason);
+    }
+
+    private const string CalDavDocument = """
+        {"id":110,"type":"validate","document":{"timeZone":"Europe/London",
+          "extraCalendars":[{"key":"home","type":"Google"},{"key":"family","type":"CalDav","urlEnv":"FAMILY_URL","usernameEnv":"FAMILY_USER","passwordEnv":"FAMILY_PASS"}]}}
+        """;
+
+    [Fact]
+    public async Task Validate_CalDavVariablesNotSet_MarksEachAtItsField()
+    {
+        _env["PAD_GOOGLE_CLIENT_ID"] = "g.apps";
+        _env["PAD_GOOGLE_CLIENT_SECRET"] = "g-secret";
+        _env["FAMILY_USER"] = "me";
+
+        var errors = Errors(await Send(Bridge(), CalDavDocument));
+
+        Assert.Equal(2, errors.Count);
+        Assert.Contains(errors, e => Text(e, "path") == "extraCalendars[1].urlEnv"
+            && Text(e, "message") == string.Format(EnvironmentText.VariableNotSet, "FAMILY_URL"));
+        Assert.Contains(errors, e => Text(e, "path") == "extraCalendars[1].passwordEnv"
+            && Text(e, "message") == string.Format(EnvironmentText.VariableNotSet, "FAMILY_PASS"));
+    }
+
+    [Theory]
+    [InlineData("CalDav", "http://caldav.example.com/family", "extraCalendars[0].urlEnv")]
+    [InlineData("Ics", "http://example.com/school.ics", "extraCalendars[0].urlEnv")]
+    public async Task Validate_CalendarAddressNotHttps_IsAnError(string type, string url, string path)
+    {
+        _env["CAL_URL"] = url;
+        _env["CAL_USER"] = "me";
+        _env["CAL_PASS"] = "secret";
+
+        var reply = await Send(Bridge(), $$$"""
+            {"id":111,"type":"validate","document":{"timeZone":"Europe/London",
+              "extraCalendars":[{"key":"cal","type":"{{{type}}}","urlEnv":"CAL_URL","usernameEnv":"CAL_USER","passwordEnv":"CAL_PASS"}]}}
+            """);
+
+        var error = Assert.Single(Errors(reply));
+        Assert.Equal(path, Text(error, "path"));
+        Assert.Equal(string.Format(EnvironmentText.VariableNotHttps, "CAL_URL"), Text(error, "message"));
+    }
+
+    [Theory]
+    [InlineData("https://example.com/school.ics")]
+    [InlineData("webcal://example.com/school.ics")]
+    public async Task Validate_IcsHttpsOrWebcalAddress_HasNoErrors(string url)
+    {
+        _env["SCHOOL_URL"] = url;
+
+        var reply = await Send(Bridge(), """
+            {"id":112,"type":"validate","document":{"timeZone":"Europe/London","extraCalendars":[{"key":"school","type":"Ics","urlEnv":"SCHOOL_URL"}]}}
+            """);
+
+        Assert.Empty(Errors(reply));
+    }
+
+    [Fact]
+    public async Task Validate_CalendarAddressNotAWebAddress_IsAnError()
+    {
+        _env["SCHOOL_URL"] = "school calendar";
+
+        var reply = await Send(Bridge(), """
+            {"id":113,"type":"validate","document":{"timeZone":"Europe/London","extraCalendars":[{"key":"school","type":"Ics","urlEnv":"SCHOOL_URL"}]}}
+            """);
+
+        Assert.Equal(string.Format(EnvironmentText.VariableNotAUrl, "SCHOOL_URL"), Text(Assert.Single(Errors(reply)), "message"));
+    }
+
+    [Fact]
+    public async Task Validate_VariableNotSavedForTheUser_SaysItIsSetOnlyForThisWindow()
+    {
+        _env["SCHOOL_URL"] = "https://example.com/school.ics";
+        var saved = new Dictionary<string, string> { [Constants.MsClientIdEnv] = "sample-ms-id" };
+        _service.ServiceEnv = new ServiceEnvironment(saved.GetValueOrDefault, ServiceEnvironmentSource.SavedForUser);
+
+        var reply = await Send(Bridge(), """
+            {"id":114,"type":"validate","document":{"timeZone":"Europe/London","extraCalendars":[{"key":"school","type":"Ics","urlEnv":"SCHOOL_URL"}]}}
+            """);
+
+        var error = Assert.Single(Errors(reply));
+        Assert.Equal("extraCalendars[0].urlEnv", Text(error, "path"));
+        Assert.Equal(string.Format(EnvironmentText.NotSavedForUser, "SCHOOL_URL"), Text(error, "message"));
+    }
+
+    [Fact]
+    public async Task Validate_AppIdNotInTheEntry_SaysToTurnBackgroundOffAndOn()
+    {
+        _service.ServiceEnv = new ServiceEnvironment(_ => null, ServiceEnvironmentSource.Entry);
+
+        var reply = await Send(Bridge(), """{"id":115,"type":"validate","document":{"timeZone":"Europe/London"}}""");
+
+        var error = Assert.Single(Errors(reply));
+        Assert.Equal("connection.microsoftClientId", Text(error, "path"));
+        Assert.Equal(string.Format(EnvironmentText.NotInEntry, Constants.MsClientIdEnv), Text(error, "message"));
+    }
+
+    [Fact]
+    public async Task Validate_ServiceEnvironmentUnreadable_ChecksTheWindows()
+    {
+        _service.ServiceEnvFailure = new IOException("unreadable");
+
+        var reply = await Send(Bridge(), """{"id":116,"type":"validate","document":{"timeZone":"Europe/London"}}""");
+
+        Assert.Empty(Errors(reply));
+    }
+
+    [Fact]
+    public async Task Open_ConnectionEnvironment_ShowsTheServicesValues()
+    {
+        File.WriteAllText(SettingsPath, ValidYaml);
+        var saved = new Dictionary<string, string> { [Constants.MsClientIdEnv] = "saved-ms-id" };
+        _service.ServiceEnv = new ServiceEnvironment(saved.GetValueOrDefault, ServiceEnvironmentSource.SavedForUser);
+
+        var reply = await Send(Bridge(), """{"id":117,"type":"open"}""");
+
+        Assert.Contains("saved-ms-id", reply.GetProperty("connectionEnvironment").ToString());
+        Assert.DoesNotContain("sample-ms-id", reply.GetProperty("connectionEnvironment").ToString());
+    }
+
+    [Fact]
     public async Task Validate_GoogleChecksOnlyWithAGoogleCalendar()
     {
         var reply = await Send(Bridge(), """
@@ -1597,6 +1756,10 @@ public sealed class SettingsBridgeTests : IDisposable
         public FakeLaunched? Launched { get; set; }
         public string? OtherPath { get; set; }
         public bool StopOnDisable { get; set; } = true;
+        public ServiceEnvironment? ServiceEnv { get; set; }
+        public Exception? ServiceEnvFailure { get; set; }
+
+        public ServiceEnvironment? ReadServiceEnvironment() => ServiceEnvFailure is not null ? throw ServiceEnvFailure : ServiceEnv;
 
         public bool LockTaken { get; set; }
         public Exception? RunningFailure { get; set; }
@@ -1718,12 +1881,16 @@ public sealed class SettingsBridgeTests : IDisposable
     private sealed class FakeBackgroundStart : IBackgroundStart
     {
         public bool StartsAndStops => false;
+        public bool CarriesEnvironment => false;
         public BackgroundEntry? Read() => null;
         public bool IsEnabled() => false;
-        public void Enable(string exePath)
+        public void Enable(string exePath, IReadOnlyDictionary<string, string>? environment = null)
         {
         }
         public void Disable()
+        {
+        }
+        public void StartNow()
         {
         }
     }

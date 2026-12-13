@@ -23,7 +23,8 @@ internal static class SettingsCommand
             }
         });
         Func<string, string?> getEnv = Environment.GetEnvironmentVariable;
-        var paths = BridgePaths.Resolve(getEnv, Environment.CurrentDirectory, Environment.ProcessPath);
+        var paths = BridgePaths.Resolve(
+            getEnv, Environment.CurrentDirectory, Environment.ProcessPath, OperatingSystem.IsWindows() ? SavedEnvironment.Get : null);
         var stores = new TokenStoreFactory(getEnv, loggerFactory.CreateLogger<TokenStoreFactory>());
         var bridge = new SettingsBridge(
             paths,
