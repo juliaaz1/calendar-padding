@@ -827,6 +827,19 @@ public sealed class SettingsBridgeTests : IDisposable
     }
 
     [Fact]
+    public async Task SetBackground_SystemRestartsAServiceStartedFromTheWindow_WaitsForTheNewOne()
+    {
+        _service.Running = true;
+        _service.RestartsOnEnable = true;
+
+        var reply = await Send(Bridge(), """{"id":57,"type":"setBackground","enabled":true}""");
+
+        AssertOk(reply, 57);
+        Assert.Equal(1, _service.Stops);
+        Assert.True(Flag(reply, "running"));
+    }
+
+    [Fact]
     public async Task SetBackground_Unavailable_IsRefused()
     {
         var reply = await Send(Bridge("Open it from C:\\Tools."), """{"id":47,"type":"setBackground","enabled":true}""");
@@ -1852,6 +1865,12 @@ public sealed class SettingsBridgeTests : IDisposable
         // Number of running checks after which a running service stops; null keeps it running.
         public int? StopsAfterChecks { get; set; }
 
+        // As launchd and systemd do: turning the switch on stops a running service, and the system starts its own.
+        public bool RestartsOnEnable { get; set; }
+
+        // Number of running checks after which a stopped service runs; null keeps it stopped.
+        public int? StartsAfterChecks { get; set; }
+
         public bool IsRunning()
         {
             if (RunningFailure is not null)
@@ -1862,6 +1881,11 @@ public sealed class SettingsBridgeTests : IDisposable
             {
                 Running = left > 0;
                 StopsAfterChecks = left - 1;
+            }
+            else if (!Running && StartsAfterChecks is { } wait)
+            {
+                Running = wait <= 0;
+                StartsAfterChecks = Running ? null : wait - 1;
             }
             return Running;
         }
@@ -1896,6 +1920,13 @@ public sealed class SettingsBridgeTests : IDisposable
             if (enabled && StartFailure is not null)
             {
                 throw StartFailure;
+            }
+            if (enabled && Running && RestartsOnEnable)
+            {
+                Stops++;
+                Running = false;
+                StartsAfterChecks = 2;
+                return null;
             }
             OtherPath = null;
             if (enabled)

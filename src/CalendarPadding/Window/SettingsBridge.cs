@@ -503,7 +503,8 @@ internal sealed class SettingsBridge(
         };
     }
 
-    // Turning it on waits, as start does, for the service to run.
+    // Turning it on waits, as start does, for the service to run. That includes a service the system starts after
+    // turning it on stopped the one that ran.
     private async Task<BridgeReply> SetBackgroundAsync(BridgeRequest request, CancellationToken ct)
     {
         if (request.Enabled is not { } enabled)
@@ -517,6 +518,7 @@ internal sealed class SettingsBridge(
         var started = clock.GetCurrentInstant();
         ILaunchedProcess? child;
         bool wasRunning;
+        bool stoppedForSystem;
         try
         {
             lock (_gate)
@@ -527,6 +529,7 @@ internal sealed class SettingsBridge(
                 }
                 wasRunning = IsRunningOrFalse();
                 child = service.SetBackground(enabled);
+                stoppedForSystem = enabled && wasRunning && !IsRunningOrFalse();
             }
         }
         catch (Exception ex) when (enabled && EnabledHereOrFalse())
@@ -547,7 +550,7 @@ internal sealed class SettingsBridge(
         }
         using (child)
         {
-            if (enabled && !wasRunning)
+            if (enabled && (!wasRunning || stoppedForSystem))
             {
                 await WaitForStartAsync(child, started, ct);
             }
