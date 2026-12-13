@@ -166,7 +166,8 @@ try
                 return new StatusReportingRunner(
                     built, dataDir, s.PollMinutes, SystemClock.Instance, programLogger, skipped, () => settingsStatus.Current);
             },
-            SettingsLoader.Load, SettingsPath(), programLogger, (span, token) => Task.Delay(span, token), signInCheck.IsSignedIn,
+            SettingsLoader.Load, SettingsPath(), programLogger,
+            new PollWait(() => DateTime.UtcNow, (span, token) => Task.Delay(span, token)).WaitAsync, signInCheck.IsSignedIn,
             settingsStatus.Report);
         await loop.RunAsync(cts.Token);
         return Constants.ExitOk;

@@ -19,6 +19,7 @@ public static class BackgroundConstants
     public const string PidFileName = "run.pid";
     public const int StopWaitMilliseconds = 5000;
     public const int SigTerm = 15;
+    public const int PollSliceSeconds = 15;
     public const int ServiceLockAttempts = 5;
     public const int ServiceLockRetryMilliseconds = 200;
     public const string DataFolderUnusable =
