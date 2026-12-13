@@ -3,6 +3,8 @@ using CalendarEvent = CalendarPadding.Planning.CalendarEvent;
 using IcalEvent = Ical.Net.CalendarComponents.CalendarEvent;
 using IcalPeriod = Ical.Net.DataTypes.Period;
 using Ical.Net.DataTypes;
+using System.Globalization;
+using System.Runtime.Serialization;
 using System.Text;
 using Microsoft.Extensions.Logging;
 using NodaTime;
@@ -17,6 +19,9 @@ public static class IcsEventMapper
     private const string TentativeStatus = "TENTATIVE";
     private const string TransparentValue = "TRANSPARENT";
     private static readonly NodaTime.Duration MaxUtcOffset = NodaTime.Duration.FromHours(Constants.MaxUtcOffsetHours);
+    private static readonly LocalDateTimePattern RawDateTimePattern =
+        LocalDateTimePattern.CreateWithInvariantCulture(Constants.IcsRawDateTimeFormat);
+    private static readonly LocalDatePattern RawDatePattern = LocalDatePattern.CreateWithInvariantCulture(Constants.IcsRawDateFormat);
     private static readonly HashSet<string> TimeProperties = new(StringComparer.OrdinalIgnoreCase)
     {
         Constants.IcsDtStartProperty, Constants.IcsDtEndProperty, Constants.IcsRecurrenceIdProperty
@@ -39,22 +44,162 @@ public static class IcsEventMapper
         {
             return new CalendarRead([], true);
         }
-        var calendar = Ical.Net.Calendar.Load(icsText)
-            ?? throw new FormatException("The text is not an iCalendar document.");
-        return IcsTimeZones.WithFeedZones(calendar.TimeZones, () => MapCalendar(calendar, icsText, calendarKey, window, zone, logger, ownerEmail));
+        var loaded = Load(icsText);
+        return IcsTimeZones.WithFeedZones(
+            loaded.Calendar.TimeZones,
+            () => MapCalendar(loaded, calendarKey, window, zone, logger, ownerEmail));
+    }
+
+    // Text is the text the calendar was loaded from. UnreadableEvents holds the VEVENT blocks left out because they could
+    // not be parsed.
+    private sealed record LoadedCalendar(Ical.Net.Calendar Calendar, string Text, IReadOnlyList<string> UnreadableEvents);
+
+    // Loads the whole text, or when that fails, loads it again without the VEVENT and VTIMEZONE blocks that fail to parse on
+    // their own.
+    private static LoadedCalendar Load(string icsText)
+    {
+        try
+        {
+            return new LoadedCalendar(LoadCalendar(icsText), icsText, []);
+        }
+        catch (Exception e) when (IsParseError(e))
+        {
+            var parts = IcsComponentSplitter.Split(icsText);
+            var readable = new List<string>();
+            var unreadable = new List<string>();
+            foreach (var block in parts.Events)
+            {
+                (CanLoad(IcsComponentSplitter.Join([], [], [block])) ? readable : unreadable).Add(block);
+            }
+            if (readable.Count == 0)
+            {
+                throw new InvalidDataException(
+                    parts.Events.Count == 0
+                        ? Constants.IcsUnreadableMessage
+                        : string.Format(CultureInfo.InvariantCulture, Constants.IcsNoEventReadableFormat, parts.Events.Count),
+                    e);
+            }
+            var zones = parts.Zones.Where(block => CanLoad(IcsComponentSplitter.Join([], [block], []))).ToList();
+            var text = IcsComponentSplitter.Join(parts.Header, zones, readable);
+            try
+            {
+                return new LoadedCalendar(LoadCalendar(text), text, unreadable);
+            }
+            catch (Exception again) when (IsParseError(again))
+            {
+                throw new InvalidDataException(Constants.IcsUnreadableMessage, again);
+            }
+        }
+    }
+
+    private static Ical.Net.Calendar LoadCalendar(string text) =>
+        Ical.Net.Calendar.Load(text) ?? throw new FormatException("The text is not an iCalendar document.");
+
+    private static bool CanLoad(string text)
+    {
+        try
+        {
+            LoadCalendar(text);
+            return true;
+        }
+        catch (Exception e) when (IsParseError(e))
+        {
+            return false;
+        }
+    }
+
+    private static bool IsParseError(Exception e) => e is SerializationException || IsReadError(e);
+
+    // True for a VEVENT block that could not be parsed when it repeats, has a DURATION or a start, end or RECURRENCE-ID that
+    // can't be read, or has times or a RECURRENCE-ID that, read as UTC, may overlap the window.
+    // Lines inside a nested component such as VALARM are skipped.
+    private static bool UnparsedEventMayReachWindow(string block, Interval window)
+    {
+        Instant? start = null;
+        Instant? end = null;
+        var nested = 0;
+        foreach (var line in IcsComponentSplitter.UnfoldedLines(block).Skip(1))
+        {
+            if (line.StartsWith(Constants.IcsBeginPrefix, StringComparison.OrdinalIgnoreCase))
+            {
+                nested++;
+                continue;
+            }
+            if (line.StartsWith(Constants.IcsEndPrefix, StringComparison.OrdinalIgnoreCase))
+            {
+                nested = Math.Max(0, nested - 1);
+                continue;
+            }
+            if (nested > 0)
+            {
+                continue;
+            }
+            var name = line[..Math.Max(0, line.IndexOfAny([Constants.IcsValueSeparator, Constants.IcsParameterSeparator]))];
+            if (name.Equals(Constants.IcsRRuleProperty, StringComparison.OrdinalIgnoreCase)
+                || name.Equals(Constants.IcsRDateProperty, StringComparison.OrdinalIgnoreCase)
+                || name.Equals(Constants.IcsDurationProperty, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+            if (name.Equals(Constants.IcsRecurrenceIdProperty, StringComparison.OrdinalIgnoreCase))
+            {
+                if (RawTime(line) is not { } replaced || RawMayReachWindow(replaced, replaced + NodaTime.Duration.FromDays(1), window))
+                {
+                    return true;
+                }
+            }
+            else if (name.Equals(Constants.IcsDtStartProperty, StringComparison.OrdinalIgnoreCase))
+            {
+                start = RawTime(line);
+                if (start is null)
+                {
+                    return true;
+                }
+            }
+            else if (name.Equals(Constants.IcsDtEndProperty, StringComparison.OrdinalIgnoreCase))
+            {
+                end = RawTime(line);
+                if (end is null)
+                {
+                    return true;
+                }
+            }
+        }
+        if (start is not { } from)
+        {
+            return true;
+        }
+        return RawMayReachWindow(from, end ?? from + NodaTime.Duration.FromDays(1), window);
+    }
+
+    private static bool RawMayReachWindow(Instant start, Instant end, Interval window) =>
+        start < window.End + MaxUtcOffset && end > window.Start - MaxUtcOffset;
+
+    // The date or date-time after the last colon of a content line, read as UTC, or null when it can't be read.
+    private static Instant? RawTime(string line)
+    {
+        var value = line[(line.LastIndexOf(Constants.IcsValueSeparator) + 1)..].Trim().TrimEnd(Constants.IcsUtcMarker);
+        var dateTime = RawDateTimePattern.Parse(value);
+        if (dateTime.Success)
+        {
+            return dateTime.Value.InUtc().ToInstant();
+        }
+        var date = RawDatePattern.Parse(value);
+        return date.Success ? date.Value.AtStartOfDayInZone(DateTimeZone.Utc).ToInstant() : null;
     }
 
     private static CalendarRead MapCalendar(
-        Ical.Net.Calendar calendar,
-        string icsText,
+        LoadedCalendar loaded,
         string calendarKey,
         Interval window,
         DateTimeZone zone,
         ILogger? logger,
         string? ownerEmail)
     {
+        var calendar = loaded.Calendar;
+        var icsText = loaded.Text;
         var events = new List<CalendarEvent>();
-        var skipped = 0;
+        var skipped = loaded.UnreadableEvents.Count(block => UnparsedEventMayReachWindow(block, window));
         var readableEvents = 0;
         var declaredUids = DeclaredUids(icsText);
         var sharedUids = SharedUids(calendar);
@@ -73,6 +218,7 @@ public static class IcsEventMapper
                 readableEvents++;
             }
         }
+        var replaced = ReplacedOccurrences(calendar, zone);
         foreach (var occurrence in calendar.GetOccurrences(searchStart))
         {
             if (RawInstant(occurrence.Period.StartTime) >= scanEnd)
@@ -104,6 +250,10 @@ public static class IcsEventMapper
             {
                 continue;
             }
+            if (source.RecurrenceIdentifier is null && replaced.Contains(new OccurrenceKey(source.Uid ?? string.Empty, start)))
+            {
+                continue;
+            }
             if (IsCancelled(source))
             {
                 continue;
@@ -123,13 +273,36 @@ public static class IcsEventMapper
         }
         if (skipped > 0 && readableEvents == 0)
         {
-            throw new InvalidDataException($"None of the {skipped} ICS events could be read.");
+            throw new InvalidDataException(string.Format(CultureInfo.InvariantCulture, Constants.IcsNoEventReadableFormat, skipped));
         }
         if (skipped > 0)
         {
             logger?.LogWarning("Skipped {Count} ICS events that could not be read", skipped);
         }
         return new CalendarRead(events, skipped == 0);
+    }
+
+    private readonly record struct OccurrenceKey(string Uid, Instant Start);
+
+    // The UID and start of each occurrence that an override with a RECURRENCE-ID replaces, compared as instants.
+    private static HashSet<OccurrenceKey> ReplacedOccurrences(Ical.Net.Calendar calendar, DateTimeZone zone)
+    {
+        var replaced = new HashSet<OccurrenceKey>();
+        foreach (var candidate in calendar.Events)
+        {
+            if (candidate.RecurrenceIdentifier?.StartTime is not { } id || string.IsNullOrEmpty(candidate.Uid))
+            {
+                continue;
+            }
+            try
+            {
+                replaced.Add(new OccurrenceKey(candidate.Uid, ToInstant(id, zone)));
+            }
+            catch (Exception e) when (IsReadError(e))
+            {
+            }
+        }
+        return replaced;
     }
 
     private static bool IsCancelled(IcalEvent source) =>

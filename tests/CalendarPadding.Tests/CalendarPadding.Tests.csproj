@@ -21,6 +21,7 @@
     <Content Include="Fixtures\*.json" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="Fixtures\*.ics" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="Fixtures\*.xml" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="Fixtures\*.html" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="..\..\settings.example.yaml" Link="settings.example.yaml" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 

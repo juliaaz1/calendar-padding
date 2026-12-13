@@ -46,7 +46,10 @@ public sealed class GoogleCalendarReader(
         TimeSpan attemptTimeout) =>
         new(new GoogleAuthHandler(credential)
         {
-            InnerHandler = new GraphRetryHandler(time, delay, attemptTimeout, GoogleConstants.RetryStatuses) { InnerHandler = innerHandler }
+            InnerHandler = new GraphRetryHandler(time, delay, attemptTimeout, GoogleConstants.RetryStatuses, IsRateLimitedAsync)
+            {
+                InnerHandler = innerHandler
+            }
         })
         {
             Timeout = Timeout.InfiniteTimeSpan
@@ -157,6 +160,12 @@ public sealed class GoogleCalendarReader(
             return null;
         }
     }
+
+    // True for a 403 whose reason says a usage limit was reached.
+    private static async Task<bool> IsRateLimitedAsync(HttpResponseMessage response, CancellationToken ct) =>
+        response.StatusCode == HttpStatusCode.Forbidden
+        && ErrorReason(await response.Content.ReadAsStringAsync(ct)) is { } reason
+        && GoogleConstants.RateLimitReasons.Contains(reason);
 
     private CalendarEvent? Map(GoogleEvent item)
     {

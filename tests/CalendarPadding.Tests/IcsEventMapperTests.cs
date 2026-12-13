@@ -45,6 +45,31 @@ public sealed class IcsEventMapperTests
     }
 
     [Fact]
+    public void Map_OverrideWithRecurrenceIdInAnotherZone_ReplacesTheOriginalOccurrence()
+    {
+        var events = MapFixture("utc-recurrence-id.ics", Instant.FromUtc(2026, 12, 7, 0, 0), Instant.FromUtc(2026, 12, 14, 0, 0), "daily-tz");
+
+        Assert.Equal(
+            [
+                Instant.FromUtc(2026, 12, 7, 15, 0),
+                Instant.FromUtc(2026, 12, 8, 19, 0),
+                Instant.FromUtc(2026, 12, 10, 17, 0),
+                Instant.FromUtc(2026, 12, 11, 15, 0),
+                Instant.FromUtc(2026, 12, 12, 15, 0),
+                Instant.FromUtc(2026, 12, 13, 15, 0)
+            ],
+            events.Select(e => e.Start).ToArray());
+    }
+
+    [Fact]
+    public void Map_CancelledOverrideWithUtcRecurrenceId_LeavesTheSlotFree()
+    {
+        var events = MapFixture("utc-recurrence-id.ics", Instant.FromUtc(2026, 12, 9, 0, 0), Instant.FromUtc(2026, 12, 10, 0, 0), "daily-tz");
+
+        Assert.Empty(events);
+    }
+
+    [Fact]
     public void Map_ExDate_Skipped()
     {
         var events = MapFixture("recurring.ics", Instant.FromUtc(2026, 12, 14, 0, 0), Instant.FromUtc(2026, 12, 21, 0, 0), "weekly-1");
@@ -165,11 +190,61 @@ public sealed class IcsEventMapperTests
         "BEGIN:VEVENT\r\nUID:gone-2@example.com\r\nDTSTAMP:20261101T000000Z\r\nDTSTART:20261211T150000Z\r\nDTEND:20261211T160000Z\r\nSTATUS:CANCELLED\r\nEND:VEVENT\r\n";
 
     [Fact]
+    public void Map_TwoCalendarsInOneText_ReadsTheEventsOfBoth()
+    {
+        var read = IcsEventMapper.Map(Calendar(GoodEvent) + Calendar(CancelledEvent.Replace("STATUS:CANCELLED\r\n", "")), "ics1", Week, Zone);
+
+        Assert.True(read.Complete);
+        Assert.Equal(["gone-2@example.com", "good-2@example.com"], read.Events.Select(e => e.Id).Order().ToArray());
+    }
+
+    [Fact]
+    public void Map_EveryEventHasABadLine_Throws()
+    {
+        var bad = GoodEvent.Replace("END:VEVENT", "DESCRIPTION:Line one\r\nline two\r\nEND:VEVENT");
+
+        Assert.Throws<InvalidDataException>(() => IcsEventMapper.Map(Calendar(bad, bad), "ics1", Week, Zone));
+    }
+
+    [Fact]
     public void Map_EventWithoutUid_SkippedWhenOthersMap()
     {
         var events = IcsEventMapper.Map(Calendar(NoUidEvent, GoodEvent), "ics1", Week, Zone).Events;
 
         Assert.Equal("good-2@example.com", Assert.Single(events).Id);
+    }
+
+    [Fact]
+    public void Map_BrokenCalendarLine_ReadsTheEvents()
+    {
+        var text = Calendar(GoodEvent).Replace("PRODID", "X-WR-CALDESC:Line one\r\nline two\r\nPRODID");
+
+        var read = IcsEventMapper.Map(text, "ics1", Week, Zone);
+
+        Assert.True(read.Complete);
+        Assert.Equal("good-2@example.com", Assert.Single(read.Events).Id);
+    }
+
+    [Fact]
+    public void Map_TextAfterTheCalendar_ReadsTheEvents()
+    {
+        var read = IcsEventMapper.Map(Calendar(GoodEvent) + "Thanks for subscribing\r\n", "ics1", Week, Zone);
+
+        Assert.True(read.Complete);
+        Assert.Equal("good-2@example.com", Assert.Single(read.Events).Id);
+    }
+
+    [Fact]
+    public void Map_BrokenTimeZone_ReadsTheOtherEvents()
+    {
+        const string brokenZone =
+            "BEGIN:VTIMEZONE\r\nTZID:Customized Time Zone\r\nX-NOTE:Line one\r\nline two\r\nBEGIN:STANDARD\r\nDTSTART:16010101T000000\r\n"
+            + "TZOFFSETFROM:+0530\r\nTZOFFSETTO:+0530\r\nEND:STANDARD\r\nEND:VTIMEZONE\r\n";
+
+        var read = IcsEventMapper.Map(Calendar(brokenZone, GoodEvent), "ics1", Week, Zone);
+
+        Assert.True(read.Complete);
+        Assert.Equal("good-2@example.com", Assert.Single(read.Events).Id);
     }
 
     [Fact]

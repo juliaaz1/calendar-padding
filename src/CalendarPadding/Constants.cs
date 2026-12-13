@@ -177,6 +177,21 @@ public static class Constants
     public const string CalDavDepthValue = "1";
     public const string CalDavUtcFormat = "yyyyMMdd'T'HHmmss'Z'";
     public const string CalDavContentType = "application/xml";
+    public const string DavPrefix = "D";
+    public const string CalDavPrefix = "C";
+    public const string DavMultistatusElement = "multistatus";
+    public const string DavResponseElement = "response";
+    public const string DavStatusElement = "status";
+    public const string DavPropstatElement = "propstat";
+    public const string DavPropElement = "prop";
+    public const string CalDavCalendarDataElement = "calendar-data";
+    public const string CalDavCalendarQueryElement = "calendar-query";
+    public const string CalDavFilterElement = "filter";
+    public const string CalDavCompFilterElement = "comp-filter";
+    public const string CalDavTimeRangeElement = "time-range";
+    public const string CalDavNameAttribute = "name";
+    public const string CalDavStartAttribute = "start";
+    public const string CalDavEndAttribute = "end";
     public const string BasicScheme = "Basic";
     public const string VEventComponent = "VEVENT";
     public const string VCalendarComponent = "VCALENDAR";
@@ -197,8 +212,32 @@ public static class Constants
     public const char IcsParameterSeparator = ';';
     public const string IcsExDateProperty = "EXDATE";
     public const string IcsExRuleProperty = "EXRULE";
+    public const string IcsRDateProperty = "RDATE";
+    public const string IcsDurationProperty = "DURATION";
+    public const string IcsRawDateTimeFormat = "yyyyMMdd'T'HHmmss";
+    public const string IcsRawDateFormat = "yyyyMMdd";
+    public const char IcsUtcMarker = 'Z';
     public const int IcsZoneFirstYear = 1900;
     public const int IcsZoneLastYear = 2200;
+    public const string VTimeZoneComponent = "VTIMEZONE";
+    public const string IcsBeginPrefix = "BEGIN:";
+    public const string IcsEndPrefix = "END:";
+    public const string IcsLineEnd = "\r\n";
+    public const string IcsCalendarStart = IcsBeginPrefix + VCalendarComponent;
+    public const string IcsNotACalendarMessage =
+        "The calendar link returned a web page instead of calendar data. Check the link in settings.";
+    public const string IcsUnreadableMessage = "The calendar's data could not be read. Check the link in settings.";
+    public const string IcsNoEventReadableFormat = "None of the {0} ICS events could be read.";
+    public const string CalendarReadTimedOutFormat = "The calendar did not answer within {0} seconds.";
+    public const string RedirectNotFollowedFormat = "The calendar server answered {0} with an address that is not followed.";
+    public const string CalendarAnswerUnreadableMessage = "The calendar's answer could not be read. It will try again at the next check.";
+    public const string IcsEmptyBodyMessage = "The calendar link returned nothing. Check the link in settings.";
+    public const string CalDavNotACalendarMessage = "The CalDAV server's answer is not a calendar. Check the calendar URL in settings.";
+    public const string CalDavNoObjectReadableFormat = "None of the {0} items in the CalDAV calendar could be read.";
+    public const string SignInLoopbackFailedMessage =
+        "Sign-in couldn't open the local address the browser returns to. Try again, or restart the computer if it keeps failing.";
+    public const string SecureStorageFailedMessage =
+        "Calendar padding couldn't use this computer's secure storage. Unlock the keychain or check the encryption key, then try again.";
     public const int DaysPerWeek = 7;
     public const int BytesPerMegabyte = 1024 * 1024;
     public const long MaxCalendarResponseBytes = 20L * BytesPerMegabyte;

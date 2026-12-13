@@ -111,6 +111,33 @@ public static class BridgeConstants
     public static readonly IReadOnlyList<string> SignInErrorTypes = Array.AsReadOnly(["MsalUiRequiredException"]);
     public static readonly IReadOnlyList<string> NetworkErrorTypes =
         Array.AsReadOnly(["HttpRequestException", "SocketException", "TaskCanceledException", "TimeoutException"]);
+    public static readonly IReadOnlyList<string> UnreadableAnswerTypes = Array.AsReadOnly(["JsonException", "XmlException"]);
+    public static readonly IReadOnlyList<string> GoogleAppGoneErrors =
+        Array.AsReadOnly(["invalid_client", "deleted_client", "unauthorized_client"]);
+    public const string ErrorCodePattern = @"^(?<type>[A-Za-z]*(?:Exception|Error))(?: (?<status>\d{3}))?(?: (?<code>\S+))?$";
+    public const string TypeGroup = "type";
+    public const string StatusGroup = "status";
+    public const string CodeGroup = "code";
+    public const string CalendarRefused = "The calendar refused the user name, password or link. Check them in settings.";
+    public const string CalendarLinkGone = "The calendar link no longer works. Get a new link and update it.";
+    public const string CalendarAnsweredFormat = "The calendar answered with error {0}. Check its settings under Calendars.";
+    public const string MicrosoftSignInRefused = "Microsoft didn't accept the sign-in. Sign in again under Calendars.";
+    public const string MicrosoftAccessDenied =
+        "Microsoft didn't allow access to the calendar. Check the calendar ID in settings, or sign in again under Calendars.";
+    public const string MicrosoftCalendarNotFound = "Microsoft couldn't find the calendar. Check the calendar ID in settings.";
+    public const string MicrosoftAnsweredFormat = "Microsoft answered with error {0}. Check the calendar's settings under Calendars.";
+    public const string GoogleSignInRefused = "Google didn't accept the sign-in. Sign in again under Calendars.";
+    public const string GoogleAccessDenied =
+        "Google didn't allow access to the calendar. Check the calendar ID in settings, or sign in again under Calendars.";
+    public const string GoogleCalendarNotFound = "Google couldn't find the calendar. Check the calendar ID in settings.";
+    public const string GoogleBusy = "Google is limiting requests right now. It will try again at the next check.";
+    public const string GoogleAnsweredFormat = "Google answered with error {0}. Check the calendar's settings under Calendars.";
+    public const string GoogleAppGone =
+        "The Google app ID or secret no longer works. Update them under Calendars, Connection, save, then sign in again.";
+    public const string GoogleTokenRefusedFormat = "Google refused the sign-in ({0}). Sign in again under Calendars.";
+    public const string CalendarAnswerUnreadable =
+        "The calendar service sent an answer that could not be read. It will try again at the next check.";
+    public const string UnexpectedErrorFormat = "Something unexpected went wrong ({0}). See the log file for details.";
 
     public const string FolderParentMissing = "The data folder {0} can't be made because {1} doesn't exist.";
     public const string FolderCannotBeMade = "The data folder {0} can't be made. Check that this user can write to {1}.";

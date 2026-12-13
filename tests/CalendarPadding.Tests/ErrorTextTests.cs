@@ -1,3 +1,5 @@
+using System.Net;
+using System.Security.Cryptography;
 using CalendarPadding.Calendars.Google;
 using CalendarPadding.Calendars.Graph;
 
@@ -52,5 +54,42 @@ public sealed class ErrorTextTests
     public void Describe_OtherError_GivesTypeOnly()
     {
         Assert.Equal(nameof(InvalidOperationException), ErrorText.Describe(new InvalidOperationException("secret Dentist")));
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.Unauthorized, "HttpRequestException 401")]
+    [InlineData(HttpStatusCode.Gone, "HttpRequestException 410")]
+    [InlineData(HttpStatusCode.ServiceUnavailable, "HttpRequestException 503")]
+    public void Describe_HttpRequestExceptionWithStatus_GivesTheStatus(HttpStatusCode status, string text)
+    {
+        Assert.Equal(text, ErrorText.Describe(new HttpRequestException("secret Dentist", null, status)));
+    }
+
+    [Fact]
+    public void Describe_HttpRequestExceptionWithoutStatus_GivesTypeOnly()
+    {
+        Assert.Equal("HttpRequestException", ErrorText.Describe(new HttpRequestException("secret Dentist")));
+    }
+
+    [Fact]
+    public void Describe_InvalidDataException_GivesItsMessage()
+    {
+        Assert.Equal("None of the 3 ICS events could be read.", ErrorText.Describe(new InvalidDataException("None of the 3 ICS events could be read.")));
+    }
+
+    [Fact]
+    public void Describe_HttpListenerException_SaysTheSignInCouldNotStart()
+    {
+        Assert.Equal(
+            "Sign-in couldn't open the local address the browser returns to. Try again, or restart the computer if it keeps failing.",
+            ErrorText.Describe(new HttpListenerException(5, "secret Dentist")));
+    }
+
+    [Fact]
+    public void Describe_CryptographicException_SaysTheSecureStorageFailed()
+    {
+        Assert.Equal(
+            "Calendar padding couldn't use this computer's secure storage. Unlock the keychain or check the encryption key, then try again.",
+            ErrorText.Describe(new CryptographicException("secret Dentist")));
     }
 }

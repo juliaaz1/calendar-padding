@@ -25,6 +25,10 @@ public sealed class FakeHttpHandler(Func<HttpRequestMessage, string?, FakeRespon
         {
             message.Content = new StringContent(response.Json, Encoding.UTF8, "application/json");
         }
+        if (response.Location is not null)
+        {
+            message.Headers.Location = new Uri(response.Location, UriKind.RelativeOrAbsolute);
+        }
         if (response.RetryAfter is not null)
         {
             message.Headers.TryAddWithoutValidation("Retry-After", response.RetryAfter);
@@ -33,7 +37,7 @@ public sealed class FakeHttpHandler(Func<HttpRequestMessage, string?, FakeRespon
     }
 }
 
-public sealed record FakeResponse(HttpStatusCode Status, string? Json, string? RetryAfter = null)
+public sealed record FakeResponse(HttpStatusCode Status, string? Json, string? RetryAfter = null, string? Location = null)
 {
     public static FakeResponse Ok(string json) => new(HttpStatusCode.OK, json);
 

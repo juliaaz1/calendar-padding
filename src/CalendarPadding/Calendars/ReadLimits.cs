@@ -47,6 +47,6 @@ public static class ReadLimits
     public static PaddingConfigurationException TooManyEvents() =>
         new($"The calendar has more than {Constants.MaxOccurrencesPerRead} events in the read window.");
 
-    private static PaddingConfigurationException TooLarge(long maxBytes) =>
+    public static PaddingConfigurationException TooLarge(long maxBytes) =>
         new($"The calendar response is larger than {maxBytes / Constants.BytesPerMegabyte} MB.");
 }

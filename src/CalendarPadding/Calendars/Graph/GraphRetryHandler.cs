@@ -2,21 +2,21 @@ using System.Globalization;
 
 namespace CalendarPadding.Calendars.Graph;
 
-// Sends the request again, up to GraphMaxRetries times: a GET after a status in getRetryStatuses, any other method only
-// after a 429 or a 503 with a Retry-After header, so a write the server may have applied is not sent twice. The wait is the
-// Retry-After header (seconds or a date), or GraphRetryDelaySeconds doubled on each attempt, capped at
-// GraphMaxRetryDelaySeconds. Each attempt, including reading its body, has attemptTimeout; the waits between attempts
-// do not count toward it.
+// Sends the request again, up to GraphMaxRetries times: a GET after a status in getRetryStatuses or an answer retryGet
+// accepts, any other method only after a 429 or a 503 with a Retry-After header. The wait is the Retry-After header
+// (seconds or a date), or GraphRetryDelaySeconds doubled on each attempt, capped at GraphMaxRetryDelaySeconds. Each
+// attempt, including reading its body, has attemptTimeout; the waits between attempts do not count toward it.
 public sealed class GraphRetryHandler(
     TimeProvider time,
     Func<TimeSpan, CancellationToken, Task> delay,
     TimeSpan attemptTimeout,
-    IReadOnlyCollection<int> getRetryStatuses) : DelegatingHandler
+    IReadOnlyCollection<int> getRetryStatuses,
+    Func<HttpResponseMessage, CancellationToken, Task<bool>>? retryGet = null) : DelegatingHandler
 {
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
     {
         var response = await SendAttemptAsync(request, ct);
-        for (var attempt = 1; attempt <= Constants.GraphMaxRetries && ShouldRetry(request, response); attempt++)
+        for (var attempt = 1; attempt <= Constants.GraphMaxRetries && await ShouldRetryAsync(request, response, ct); attempt++)
         {
             var wait = RetryDelay(response, attempt);
             response.Dispose();
@@ -29,7 +29,7 @@ public sealed class GraphRetryHandler(
     }
 
     // Throws TaskCanceledException with an inner TimeoutException when the attempt runs out of time, as HttpClient does
-    // for its own timeout.
+    // for its own timeout, and the error of ReadLimits when the body is larger than MaxCalendarResponseBytes.
     private async Task<HttpResponseMessage> SendAttemptAsync(HttpRequestMessage request, CancellationToken ct)
     {
         using var timeout = new CancellationTokenSource(attemptTimeout, time);
@@ -38,8 +38,17 @@ public sealed class GraphRetryHandler(
         try
         {
             response = await base.SendAsync(request, linked.Token);
-            await response.Content.LoadIntoBufferAsync(linked.Token);
+            if (response.Content.Headers.ContentLength > Constants.MaxCalendarResponseBytes)
+            {
+                throw ReadLimits.TooLarge(Constants.MaxCalendarResponseBytes);
+            }
+            await response.Content.LoadIntoBufferAsync(Constants.MaxCalendarResponseBytes, linked.Token);
             return response;
+        }
+        catch (HttpRequestException ex) when (ex.HttpRequestError == HttpRequestError.ConfigurationLimitExceeded)
+        {
+            response?.Dispose();
+            throw ReadLimits.TooLarge(Constants.MaxCalendarResponseBytes);
         }
         catch (OperationCanceledException ex) when (timeout.IsCancellationRequested && !ct.IsCancellationRequested)
         {
@@ -54,12 +63,12 @@ public sealed class GraphRetryHandler(
         }
     }
 
-    private bool ShouldRetry(HttpRequestMessage request, HttpResponseMessage response)
+    private async Task<bool> ShouldRetryAsync(HttpRequestMessage request, HttpResponseMessage response, CancellationToken ct)
     {
         var status = (int)response.StatusCode;
         if (request.Method == HttpMethod.Get)
         {
-            return getRetryStatuses.Contains(status);
+            return getRetryStatuses.Contains(status) || (retryGet is not null && await retryGet(response, ct));
         }
         return status == Constants.GraphTooManyRequestsStatus
             || (status == Constants.GraphServiceUnavailableStatus
