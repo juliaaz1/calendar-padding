@@ -10,7 +10,7 @@ namespace CalendarPadding.Settings;
 
 internal sealed class SettingsOpenResult
 {
-    // Null when the file doesn't load.
+    // Null when the file can't be read into a document. A document whose values fail their checks comes with Errors.
     public required SettingsDocument? Document { get; init; }
     public required IReadOnlyList<string> Errors { get; init; }
     public required bool HasOwnComments { get; init; }
@@ -65,13 +65,30 @@ internal static class SettingsFile
         {
             return new SettingsOpenResult
             {
-                Document = null, Errors = ex.Errors, HasOwnComments = hasOwnComments, LastWrite = lastWrite, Exists = true
+                Document = EditableOrNull(text), Errors = ex.Errors, HasOwnComments = hasOwnComments, LastWrite = lastWrite, Exists = true
             };
         }
         return new SettingsOpenResult
         {
             Document = SettingsLoader.ReadDto(text), Errors = [], HasOwnComments = hasOwnComments, LastWrite = lastWrite, Exists = true
         };
+    }
+
+    // The document the text reads into, or null when it doesn't read or a list in it has an empty item.
+    private static SettingsDocument? EditableOrNull(string text)
+    {
+        SettingsDocument document;
+        try
+        {
+            document = SettingsLoader.ReadDto(text);
+        }
+        catch (YamlException)
+        {
+            return null;
+        }
+        var lists = new System.Collections.IList?[] { document.PadShowAs, document.Rules, document.KeepFree, document.ExtraCalendars }
+            .Concat(document.KeepFree?.Select(k => (System.Collections.IList?)k?.Days) ?? []);
+        return lists.Any(list => list is not null && list.Contains(null)) ? null : document;
     }
 
     // Saves only when the file's last write still equals expectedLastWrite (0 when it didn't exist) and the written file loads.

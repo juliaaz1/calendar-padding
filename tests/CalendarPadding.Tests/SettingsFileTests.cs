@@ -121,7 +121,7 @@ public sealed class SettingsFileTests : IDisposable
     }
 
     [Fact]
-    public void Open_BadFile_GivesErrors_AndHasNoDocumentChanges()
+    public void Open_ValuesFailTheirChecks_GivesDocumentAndErrors_AndChangesNothing()
     {
         const string bad = "timeZone: Mars/Base\nhorizonDays: 999\n";
         File.WriteAllText(_path, bad);
@@ -130,7 +130,8 @@ public sealed class SettingsFileTests : IDisposable
         var result = SettingsFile.Open(_path);
 
         Assert.True(result.Exists);
-        Assert.Null(result.Document);
+        Assert.Equal("Mars/Base", result.Document?.TimeZone);
+        Assert.Equal(999, result.Document?.HorizonDays);
         Assert.Equal(2, result.Errors.Count);
         Assert.Contains(result.Errors, e => e.Contains("Mars/Base"));
         Assert.Contains(result.Errors, e => e.Contains("horizonDays"));
@@ -149,6 +150,31 @@ public sealed class SettingsFileTests : IDisposable
 
         Assert.Null(result.Document);
         Assert.StartsWith("Cannot parse ", Assert.Single(result.Errors));
+    }
+
+    [Fact]
+    public void Open_ValueOfTheWrongType_GivesErrorsAndNoDocument()
+    {
+        File.WriteAllText(_path, "timeZone: America/Chicago\npollMinutes: [5]\n");
+
+        var result = SettingsFile.Open(_path);
+
+        Assert.Null(result.Document);
+        Assert.StartsWith("Cannot parse ", Assert.Single(result.Errors));
+    }
+
+    [Theory]
+    [InlineData("timeZone: America/Chicago\nkeepFree:\n  -\n")]
+    [InlineData("timeZone: America/Chicago\nkeepFree:\n  - from: \"11:00\"\n    to: \"12:00\"\n    days: [Mon, ~]\n")]
+    [InlineData("timeZone: America/Chicago\npadShowAs: [Busy, ~]\n")]
+    public void Open_EmptyListItem_GivesErrorsAndNoDocument(string text)
+    {
+        File.WriteAllText(_path, text);
+
+        var result = SettingsFile.Open(_path);
+
+        Assert.Null(result.Document);
+        Assert.NotEmpty(result.Errors);
     }
 
     [Theory]

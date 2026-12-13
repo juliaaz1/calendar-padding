@@ -310,13 +310,13 @@
         }
     }
 
-    // Shown when the settings file doesn't load.
+    // Shown when the settings file can't be read. The loader's messages name the setting and line.
     function loadFailure() {
         const path = (state.paths && state.paths.settingsFile) || 'settings.yaml';
         return h('div', null, [
             h('h1', { class: 'spaced', text: 'Your settings file has problems' }),
             h('p', { class: 'lead', text: 'Calendar padding couldn’t read ' + path + ':' }),
-            h('ul', { class: 'problem-list' }, state.loadErrors.map(function (e) { return h('li', { text: L.friendlyError(e.message) }); })),
+            h('ul', { class: 'problem-list' }, state.loadErrors.map(function (e) { return h('li', { text: e.message }); })),
             h('p', { class: 'lead', text: 'Fix the file in a text editor and choose Try again, or start from the defaults. Starting from the defaults keeps your current file as settings.yaml.bak next to it.' }),
             h('div', { class: 'button-line' }, [
                 D.button({ text: 'Start from the defaults', kind: 'primary', key: 'start-defaults', onclick: startFromDefaults }),
@@ -534,7 +534,7 @@
         state.lastWrite = reply.lastWrite || '0';
         state.exists = reply.exists !== false;
         state.hasOwnComments = !!reply.hasOwnComments;
-        state.errors = [];
+        state.errors = reply.document ? reply.errors || [] : [];
         state.localErrors = {};
         state.openRule = null;
         state.openKeepFree = null;

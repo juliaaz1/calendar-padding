@@ -250,17 +250,30 @@ public sealed class SettingsBridgeTests : IDisposable
     }
 
     [Fact]
-    public async Task Open_FileThatDoesNotLoad_ReturnsFieldErrors()
+    public async Task Open_ValueFailsItsCheck_ReturnsTheDocumentWithFieldErrors()
     {
         File.WriteAllText(SettingsPath, "timeZone: Europe/London\nhorizonDays: 999\n");
 
         var reply = await Send(Bridge(), """{"id":4,"type":"open"}""");
 
         AssertOk(reply, 4);
-        Assert.False(reply.TryGetProperty("document", out _));
+        Assert.Equal(999, reply.GetProperty("document").GetProperty("horizonDays").GetInt32());
         var error = Assert.Single(reply.GetProperty("errors").EnumerateArray());
         Assert.Equal("horizonDays", Text(error, "path"));
         Assert.Contains("999", Text(error, "message"));
+    }
+
+    [Fact]
+    public async Task Open_FileThatDoesNotParse_ReturnsTheLoaderMessageWithoutADocument()
+    {
+        File.WriteAllText(SettingsPath, "timeZone: Europe/London\nhorizonDays: [1]\n");
+
+        var reply = await Send(Bridge(), """{"id":4,"type":"open"}""");
+
+        AssertOk(reply, 4);
+        Assert.False(reply.TryGetProperty("document", out _));
+        var error = Assert.Single(reply.GetProperty("errors").EnumerateArray());
+        Assert.StartsWith("Cannot parse " + SettingsPath + " at line 2", Text(error, "message"));
     }
 
     [Fact]
