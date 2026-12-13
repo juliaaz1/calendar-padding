@@ -42,6 +42,8 @@ jobs:
             -p:PublishSingleFile=true -p:DebugType=none -p:Version="$version" \
             -o out/calendar-padding
           cp settings.example.yaml LICENSE THIRD-PARTY-NOTICES.md out/calendar-padding/
+          runtime_pack=$(ls -d "$HOME/.nuget/packages/microsoft.netcore.app.runtime.${RID}"/*/ | sort -V | tail -n 1)
+          cp "${runtime_pack}THIRD-PARTY-NOTICES.TXT" out/calendar-padding/dotnet-THIRD-PARTY-NOTICES.txt
           dotnet publish src/CalendarPadding -c Release -r "$RID" --self-contained false \
             -p:PublishSingleFile=true -p:PublishTrimmed=false -p:EnableCompressionInSingleFile=false -p:DebugType=none -p:Version="$version" \
             -o out/calendar-padding-dotnet
