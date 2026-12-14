@@ -65,4 +65,5 @@ public static class WindowConstants
     public const string NSRunningApplicationClass = "NSRunningApplication";
     public const string RunningApplicationSelector = "runningApplicationWithProcessIdentifier:";
     public const string ActivateWithOptionsSelector = "activateWithOptions:";
+    public const int WindowTitleBufferExtraChars = 2;
 }

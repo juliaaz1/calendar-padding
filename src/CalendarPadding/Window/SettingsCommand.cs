@@ -7,17 +7,20 @@ namespace CalendarPadding.Window;
 
 internal static class SettingsCommand
 {
-    // Opens the settings window. Opened by a double-click, it logs nothing and shows a startup failure in a message box.
-    public static int Run(bool selfTest, bool openedByDoubleClick)
+    // Opens the settings window. Opened by a double-click, or started hidden on Windows, it logs nothing and shows a startup
+    // failure in a message box. Started hidden on macOS, it first starts a new session.
+    public static int Run(bool selfTest, bool openedByDoubleClick, bool startedHidden)
     {
         if (SettingsWindow.NoScreenMessage(OperatingSystem.IsLinux(), Environment.GetEnvironmentVariable) is { } noScreen)
         {
             Console.Error.WriteLine(noScreen);
             return Constants.ExitFailed;
         }
+        LeaveServiceGroup(startedHidden, OperatingSystem.IsMacOS(), UnixSession.StartNewSession);
+        var errorsInBox = ShowsErrorsInBox(openedByDoubleClick, startedHidden, OperatingSystem.IsWindows());
         using var loggerFactory = LoggerFactory.Create(b =>
         {
-            if (!openedByDoubleClick)
+            if (!errorsInBox)
             {
                 ConsoleLogging.AddTo(b);
             }
@@ -46,32 +49,59 @@ internal static class SettingsCommand
             {
             }
         }
-        using var heldWindowLock = windowLock;
-        var stores = new TokenStoreFactory(getEnv, loggerFactory.CreateLogger<TokenStoreFactory>());
-        var nonce = BridgeNonce.Create();
-        var bridge = new SettingsBridge(
-            paths,
-            SystemClock.Instance,
-            new SignInCoordinator(
-                new WindowSignIns(stores, getEnv, paths.SettingsFile, loggerFactory),
-                TimeSpan.FromMinutes(BridgeConstants.SignInTimeoutMinutes)),
-            new ServiceControl(
-                paths, new ServiceProcess(loggerFactory.CreateLogger<SystemProcessLookup>()), BackgroundStart.ForThisSystem(), (exe, args) => LaunchedProcess.From(HiddenLaunch.Launch(exe, args))),
-            new WorkCalendarBlocks(stores, getEnv, paths.SettingsFile, loggerFactory, SystemClock.Instance),
-            new GoogleClientSecretStore(stores),
-            getEnv,
-            nonce);
-        if (!openedByDoubleClick)
+        StringWriter? errors = null;
+        if (errorsInBox)
         {
-            return SettingsWindow.Run(bridge.HandleAsync, () => bridge.HasUnsavedChanges, nonce, selfTest);
+            errors = new StringWriter();
+            Console.SetError(errors);
         }
-        var errors = new StringWriter();
-        Console.SetError(errors);
-        var exitCode = SettingsWindow.Run(bridge.HandleAsync, () => bridge.HasUnsavedChanges, nonce, selfTest);
-        var text = errors.ToString().Trim();
+        return OpenWindow(windowLock, () =>
+        {
+            var stores = new TokenStoreFactory(getEnv, loggerFactory.CreateLogger<TokenStoreFactory>());
+            var nonce = BridgeNonce.Create();
+            var bridge = new SettingsBridge(
+                paths,
+                SystemClock.Instance,
+                new SignInCoordinator(
+                    new WindowSignIns(stores, getEnv, paths.SettingsFile, loggerFactory),
+                    TimeSpan.FromMinutes(BridgeConstants.SignInTimeoutMinutes)),
+                new ServiceControl(
+                    paths, new ServiceProcess(loggerFactory.CreateLogger<SystemProcessLookup>()), BackgroundStart.ForThisSystem(), (exe, args) => LaunchedProcess.From(HiddenLaunch.Launch(exe, args))),
+                new WorkCalendarBlocks(stores, getEnv, paths.SettingsFile, loggerFactory, SystemClock.Instance),
+                new GoogleClientSecretStore(stores),
+                getEnv,
+                nonce);
+            return SettingsWindow.Run(bridge.HandleAsync, () => bridge.HasUnsavedChanges, nonce, selfTest);
+        }, errors, ConsoleWindow.ShowError);
+    }
+
+    // True when a startup failure shows in a message box: when opened by a double-click, or started hidden on Windows.
+    internal static bool ShowsErrorsInBox(bool openedByDoubleClick, bool startedHidden, bool isWindows) =>
+        openedByDoubleClick || (startedHidden && isWindows);
+
+    // Calls startSession when started hidden on macOS, which takes the window out of the process group of the service
+    // that started it.
+    internal static void LeaveServiceGroup(bool startedHidden, bool isMacOS, Action startSession)
+    {
+        if (startedHidden && isMacOS)
+        {
+            startSession();
+        }
+    }
+
+    // Runs openWindow while windowLock is held, then releases the lock. When errors is given and the window ended with a
+    // failure, shows the text written to errors with showError after the lock is released.
+    internal static int OpenWindow(IDisposable? windowLock, Func<int> openWindow, StringWriter? errors, Action<string> showError)
+    {
+        int exitCode;
+        using (windowLock)
+        {
+            exitCode = openWindow();
+        }
+        var text = errors?.ToString().Trim() ?? string.Empty;
         if (exitCode != Constants.ExitOk && text.Length > 0)
         {
-            ConsoleWindow.ShowError(text);
+            showError(text);
         }
         return exitCode;
     }

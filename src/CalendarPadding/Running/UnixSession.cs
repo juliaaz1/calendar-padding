@@ -33,6 +33,23 @@ public static class UnixSession
         }
     }
 
+    // Starts a new session, and with it a new process group, and leaves the standard streams as they are. Does nothing on
+    // Windows or where the call fails.
+    public static void StartNewSession()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+        try
+        {
+            _ = StartSession();
+        }
+        catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException)
+        {
+        }
+    }
+
     [DllImport("libc", EntryPoint = "setsid", SetLastError = true)]
     private static extern int StartSession();
 

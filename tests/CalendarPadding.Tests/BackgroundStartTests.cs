@@ -105,6 +105,8 @@ public sealed class BackgroundStartTests : IDisposable
               </dict>
               <key>ThrottleInterval</key>
               <integer>60</integer>
+              <key>AbandonProcessGroup</key>
+              <true/>
             </dict>
             </plist>
 

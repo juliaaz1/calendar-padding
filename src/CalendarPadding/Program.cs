@@ -55,7 +55,7 @@ if (CommandLine.UnknownArgument(args) is { } unknownArgument)
 
 if (command == Constants.CommandSettings)
 {
-    return SettingsCommand.Run(args.Contains(Constants.SelfTestFlag), openedByDoubleClick);
+    return SettingsCommand.Run(args.Contains(Constants.SelfTestFlag), openedByDoubleClick, args.Contains(BackgroundConstants.HiddenFlag));
 }
 
 var exePath = Environment.ProcessPath;
@@ -97,6 +97,10 @@ using var sigterm = PosixSignalRegistration.Create(PosixSignal.SIGTERM, context 
     context.Cancel = true;
     cts.Cancel();
 });
+var commandEnded = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+using var consoleClose = OperatingSystem.IsWindows()
+    ? PosixSignalRegistration.Create(PosixSignal.SIGHUP, ServiceRun.ConsoleCloseHandler(cts, wait => commandEnded.Task.Wait(wait)))
+    : null;
 
 using var extrasHttp = CalendarHttp.CreateClient();
 var tokenStores = new TokenStoreFactory(Environment.GetEnvironmentVariable, loggerFactory.CreateLogger<TokenStoreFactory>());
@@ -251,6 +255,7 @@ catch (Exception ex)
 }
 finally
 {
+    commandEnded.TrySetResult();
     Console.CancelKeyPress -= onCancelKeyPress;
 }
 

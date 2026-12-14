@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using CalendarPadding.Running;
 using CalendarPadding.Tray;
 using NodaTime;
@@ -92,6 +93,21 @@ public sealed class ServiceRunTests : IDisposable
             () => ServiceRun.RunAsync(host, Controller(), _ => throw new InvalidOperationException("loop failed"), _stop));
 
         Assert.True(icon.Disposed);
+    }
+
+    [Fact]
+    public void ConsoleClose_CancelsThenWaitsLessThanWindowsAllows()
+    {
+        var calls = new List<string>();
+        using var cts = new CancellationTokenSource();
+        cts.Token.Register(() => calls.Add("cancel"));
+        var context = new PosixSignalContext(PosixSignal.SIGHUP);
+
+        ServiceRun.ConsoleCloseHandler(cts, wait => calls.Add($"wait {wait.TotalMilliseconds}"))(context);
+
+        Assert.True(context.Cancel);
+        Assert.Equal(["cancel", $"wait {BackgroundConstants.ConsoleCloseWaitMilliseconds}"], calls);
+        Assert.InRange(BackgroundConstants.ConsoleCloseWaitMilliseconds, 1, 4999);
     }
 
     public void Dispose() => _stop.Dispose();

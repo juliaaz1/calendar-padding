@@ -79,7 +79,7 @@ public sealed class TrayHostTests
     }
 
     [Fact]
-    public void SettingsOpener_Open_AllowsForegroundThenStartsSettingsInTheGivenFolder()
+    public void SettingsOpener_Open_AllowsForegroundThenStartsSettingsHiddenInTheGivenFolder()
     {
         var calls = new List<string>();
         var opener = new SettingsOpener(
@@ -94,6 +94,6 @@ public sealed class TrayHostTests
 
         opener.Open();
 
-        Assert.Equal(["allow", "launch C:/app/calendar-padding.exe settings C:/work"], calls);
+        Assert.Equal(["allow", "launch C:/app/calendar-padding.exe settings --hidden C:/work"], calls);
     }
 }

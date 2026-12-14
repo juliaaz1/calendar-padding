@@ -3,6 +3,7 @@ namespace CalendarPadding.Running;
 public static class BackgroundConstants
 {
     public const string HiddenFlag = "--hidden";
+    public const int ConsoleCloseWaitMilliseconds = 4000;
     public const string AlreadyRunningMessage = "Calendar padding is already running.";
     public const string StartFailedMessage = "Calendar padding could not start. Trying again in {Minutes} min: {Reason}";
     public const string ServiceProcessName = "calendar-padding";
@@ -85,6 +86,8 @@ public static class BackgroundConstants
           </dict>
           <key>ThrottleInterval</key>
           <integer>60</integer>
+          <key>AbandonProcessGroup</key>
+          <true/>
         </dict>
         </plist>
 

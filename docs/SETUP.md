@@ -68,12 +68,12 @@ While `run` is going, it shows an icon so you can see the service and reach it w
 
 Click the icon to open settings. Right-click it for the menu:
 
-- The top line is the status, with the same words as the status line in the settings window, for example "Running. Last check 3 minutes ago."
+- The top line is the status, for example "Running. Last check 3 minutes ago." It uses the same words as the status line in the settings window. When a calendar needs you to sign in, it names that calendar instead, for example "Running. Sign in to home under Calendars."
 - Open settings opens the settings window. When a window is already open, it comes to the front.
 - Check now starts the next check without waiting for the poll interval. It doesn't interrupt a check that is running.
 - Stop ends the service with exit code 0. Run in the background stays on, so the service starts again at your next sign-in, and launchd doesn't restart it.
 
-A small dot on the icon means something needs attention: your saved settings are not in use, the last check failed, or a calendar needs you to sign in. The status line says which.
+A small dot on the icon means something needs attention: your saved settings are not in use, the last check failed, or a calendar needs you to sign in. The top line of the menu says which, and names the calendar that needs you to sign in.
 
 The icon is left out, without an error, over SSH, in Docker, under Task Scheduler with "Run whether user is logged on or not", and when you start `run --no-tray`. If the icon can't be created, the service logs one warning and keeps running.
 

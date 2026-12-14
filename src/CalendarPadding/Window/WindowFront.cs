@@ -69,7 +69,7 @@ internal static unsafe class WindowFront
                 return 1;
             }
             var title = WindowConstants.WindowTitle;
-            var capacity = title.Length + 2;
+            var capacity = title.Length + WindowConstants.WindowTitleBufferExtraChars;
             var buffer = stackalloc char[capacity];
             var length = User32.GetWindowTextW(hwnd, buffer, capacity);
             if (!new ReadOnlySpan<char>(buffer, Math.Max(length, 0)).SequenceEqual(title))

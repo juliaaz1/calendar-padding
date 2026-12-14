@@ -35,6 +35,7 @@ public sealed class CommandLineTests
     [InlineData("remove-all --dry-run")]
     [InlineData("settings")]
     [InlineData("settings --self-test")]
+    [InlineData("settings --hidden")]
     public void UnknownArgument_ArgumentsTheCommandTakes_AreFine(string line)
     {
         Assert.Null(CommandLine.UnknownArgument(Args(line)));

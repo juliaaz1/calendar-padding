@@ -19,7 +19,7 @@ public static class CommandLine
             Constants.CommandRun => [BackgroundConstants.HiddenFlag, TrayConstants.NoTrayFlag],
             Constants.CommandSignIn => [Constants.DeviceCodeFlag],
             Constants.CommandRemoveAll => [Constants.DryRunFlag],
-            Constants.CommandSettings => [Constants.SelfTestFlag],
+            Constants.CommandSettings => [Constants.SelfTestFlag, BackgroundConstants.HiddenFlag],
             _ => Array.Empty<string>()
         };
         if (command == Constants.CommandSignIn && args.Count > 2 && IsFlag(args[1]) && !IsFlag(args[2]))
