@@ -35,6 +35,7 @@ internal sealed unsafe class WindowsTrayIcon : ITrayIcon
     private int _retries;
     private bool _retrying;
     private bool _notReadyLogged;
+    private bool _windowDestroyed;
 
     private WindowsTrayIcon(ITrayHandler handler, ILogger logger)
     {
@@ -67,6 +68,21 @@ internal sealed unsafe class WindowsTrayIcon : ITrayIcon
     }
 
     internal bool IsThreadAlive => _thread.IsAlive;
+
+    internal nint WindowHandle
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _hwnd;
+            }
+        }
+    }
+
+    // Returns text with each ampersand doubled.
+    internal static string MenuText(string text) =>
+        text.Replace(TrayConstants.MenuAmpersand, TrayConstants.MenuEscapedAmpersand, StringComparison.Ordinal);
 
     // Starts the tray thread and waits until its window exists. Throws when the window can't be made.
     public static WindowsTrayIcon Start(ITrayHandler handler, ILogger logger)
@@ -134,7 +150,7 @@ internal sealed unsafe class WindowsTrayIcon : ITrayIcon
         }
     }
 
-    // Closes the window, which removes the icon, and waits for the tray thread to end.
+    // Destroys the window, which removes the icon, and waits for the tray thread to end.
     public void Dispose()
     {
         lock (_gate)
@@ -146,7 +162,7 @@ internal sealed unsafe class WindowsTrayIcon : ITrayIcon
             _disposed = true;
             if (_hwnd != 0)
             {
-                User32.PostMessageW(_hwnd, TrayConstants.WmClose, 0, 0);
+                User32.PostMessageW(_hwnd, TrayConstants.DestroyMessage, 0, 0);
             }
         }
         if (Thread.CurrentThread != _thread)
@@ -170,7 +186,7 @@ internal sealed unsafe class WindowsTrayIcon : ITrayIcon
             }
             catch (Exception ex)
             {
-                tray.LogOnce(ex);
+                tray.LogOnce(TrayConstants.WindowProcedureLogKey, ex);
             }
         }
         return User32.DefWindowProcW(hwnd, message, wParam, lParam);
@@ -178,10 +194,11 @@ internal sealed unsafe class WindowsTrayIcon : ITrayIcon
 
     private void Run()
     {
+        nint hwnd = 0;
         try
         {
             User32.SetThreadDpiAwarenessContext(TrayConstants.DpiAwarenessPerMonitorV2);
-            var hwnd = CreateWindow();
+            hwnd = CreateWindow();
             if (hwnd == 0)
             {
                 _created.TrySetException(new Win32Exception(Marshal.GetLastPInvokeError()));
@@ -205,7 +222,8 @@ internal sealed unsafe class WindowsTrayIcon : ITrayIcon
         }
         catch (Exception ex)
         {
-            LogOnce(ex);
+            LogOnce(TrayConstants.ThreadLogKey, ex);
+            CleanUpAfterFailure(hwnd);
             _created.TrySetException(ex);
         }
         finally
@@ -255,7 +273,11 @@ internal sealed unsafe class WindowsTrayIcon : ITrayIcon
                 OnUpdate(hwnd);
                 return true;
             case TrayConstants.StopMessage:
+            case TrayConstants.WmClose:
                 _handler.Run(TrayCommand.Stop);
+                return true;
+            case TrayConstants.DestroyMessage:
+                User32.DestroyWindow(hwnd);
                 return true;
             case TrayConstants.WmTimer when (nuint)wParam == TrayConstants.AddRetryTimerId:
                 OnRetry(hwnd);
@@ -303,11 +325,11 @@ internal sealed unsafe class WindowsTrayIcon : ITrayIcon
                         User32.AppendMenuW(menu, TrayConstants.MfSeparator, 0, null);
                         break;
                     case TrayItemKind.Status:
-                        User32.AppendMenuW(menu, TrayConstants.MfString | TrayConstants.MfGrayed, 0, item.Text);
+                        User32.AppendMenuW(menu, TrayConstants.MfString | TrayConstants.MfGrayed, 0, MenuText(item.Text));
                         break;
                     case TrayItemKind.Command when item.Command is { } command:
                         var flags = TrayConstants.MfString | (item.Enabled ? 0 : TrayConstants.MfGrayed);
-                        User32.AppendMenuW(menu, flags, (nuint)(TrayConstants.CommandIdBase + (int)command), item.Text);
+                        User32.AppendMenuW(menu, flags, (nuint)(TrayConstants.CommandIdBase + (int)command), MenuText(item.Text));
                         break;
                 }
             }
@@ -342,11 +364,9 @@ internal sealed unsafe class WindowsTrayIcon : ITrayIcon
         }
     }
 
-    // Removes the icon, loads the images for the current DPI and adds the icon again.
+    // Loads the images for the current DPI and adds the icon again.
     private void OnTaskbarCreated(nint hwnd)
     {
-        var data = Data(hwnd, 0);
-        Shell32.Shell_NotifyIconW(TrayConstants.NimDelete, &data);
         lock (_gate)
         {
             _shown = false;
@@ -369,8 +389,8 @@ internal sealed unsafe class WindowsTrayIcon : ITrayIcon
     {
         try
         {
-            var data = Data(hwnd, 0);
-            Shell32.Shell_NotifyIconW(TrayConstants.NimDelete, &data);
+            _windowDestroyed = true;
+            RemoveIcon(hwnd);
             lock (_gate)
             {
                 _shown = false;
@@ -401,8 +421,10 @@ internal sealed unsafe class WindowsTrayIcon : ITrayIcon
             hwnd, TrayConstants.AddRetryTimerId, TrayConstants.AddRetrySeconds * TrayConstants.MillisecondsPerSecond, 0) != 0;
     }
 
+    // Removes any icon left by an earlier add, then adds it.
     private bool TryAdd(nint hwnd)
     {
+        RemoveIcon(hwnd);
         var data = Data(hwnd, TrayConstants.NifMessage | TrayConstants.NifIcon | TrayConstants.NifTip | TrayConstants.NifShowTip);
         if (Shell32.Shell_NotifyIconW(TrayConstants.NimAdd, &data) == 0)
         {
@@ -416,6 +438,32 @@ internal sealed unsafe class WindowsTrayIcon : ITrayIcon
             _addCount++;
         }
         return true;
+    }
+
+    private void RemoveIcon(nint hwnd)
+    {
+        var data = Data(hwnd, 0);
+        Shell32.Shell_NotifyIconW(TrayConstants.NimDelete, &data);
+    }
+
+    // Removes the icon and destroys the window and the icon images when the window exists and wasn't destroyed.
+    private void CleanUpAfterFailure(nint hwnd)
+    {
+        if (hwnd == 0 || _windowDestroyed)
+        {
+            return;
+        }
+        try
+        {
+            RemoveIcon(hwnd);
+            StopRetrying(hwnd);
+            User32.DestroyWindow(hwnd);
+            DestroyIcons();
+        }
+        catch (Exception ex)
+        {
+            LogOnce(TrayConstants.ThreadLogKey, ex);
+        }
     }
 
     private void StopRetrying(nint hwnd)
@@ -513,11 +561,12 @@ internal sealed unsafe class WindowsTrayIcon : ITrayIcon
         }
     }
 
-    private void LogOnce(Exception ex)
+    // Logs the first failure of each exception type at each log key.
+    private void LogOnce(string logKey, Exception ex)
     {
         try
         {
-            if (FirstTime(ex.Message))
+            if (FirstTime(logKey + TrayConstants.LogKeySeparator + ex.GetType().FullName))
             {
                 _logger.LogWarning(TrayConstants.WindowFailedLog, ex.Message);
             }

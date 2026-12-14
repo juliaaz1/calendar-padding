@@ -51,6 +51,10 @@ internal static class TrayConstants
     public const string TaskbarNotReadyLog = "The taskbar isn't ready, so the tray icon is added when it starts";
     public const string WindowFailedLog = "The tray icon failed: {Reason}";
     public const string IconNotLoadedLog = "The tray icon image {Resource} couldn't be loaded";
+    public const string WindowProcedureLogKey = "WindowProcedure";
+    public const string ThreadLogKey = "Thread";
+    public const string MenuAmpersand = "&";
+    public const string MenuEscapedAmpersand = "&&";
     public const int AddRetrySeconds = 5;
     public const int AddRetryCount = 12;
     public const int JoinMilliseconds = 2000;
@@ -83,6 +87,7 @@ internal static class TrayConstants
     public const uint CallbackMessage = WmApp + 1;
     public const uint UpdateMessage = WmApp + 2;
     public const uint StopMessage = WmApp + 3;
+    public const uint DestroyMessage = WmApp + 4;
     public const uint NinSelect = 0x0400;
     public const uint NinKeySelect = 0x0401;
     public const uint NimAdd = 0x0;
