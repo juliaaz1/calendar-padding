@@ -106,7 +106,7 @@ internal static partial class StatusText
             .Replace(ConnectionCheck.Message(MissingConnection.GoogleAppId), BridgeConstants.AddGoogleAppId)
             .Replace(ConnectionCheck.Message(MissingConnection.GoogleSecret), BridgeConstants.SaveGoogleSecret);
 
-    private static string CalendarName(string key) =>
+    internal static string CalendarName(string key) =>
         key.Equals(Constants.WorkCalendarKey, StringComparison.OrdinalIgnoreCase) ? BridgeConstants.WorkCalendarName : key;
 
     [GeneratedRegex(BridgeConstants.ErrorCodePattern)]
