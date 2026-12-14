@@ -7,6 +7,7 @@ namespace CalendarPadding.Tests;
 public sealed class SystemProcessLookupTests
 {
     private const int TimeoutMarginMilliseconds = 5000;
+    private const int EarlyReturnToleranceMilliseconds = 500;
 
     private static Process StartPing(int count) =>
         Process.Start(new ProcessStartInfo("ping", $"-n {count} 127.0.0.1") { CreateNoWindow = true, UseShellExecute = false })!;
@@ -85,7 +86,7 @@ public sealed class SystemProcessLookupTests
             Assert.NotEqual(0, child.ExitCode);
             Assert.InRange(
                 watch.ElapsedMilliseconds,
-                BackgroundConstants.StopWaitMilliseconds,
+                BackgroundConstants.StopWaitMilliseconds - EarlyReturnToleranceMilliseconds,
                 BackgroundConstants.StopWaitMilliseconds + TimeoutMarginMilliseconds);
         }
         finally

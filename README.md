@@ -66,6 +66,8 @@ calendar-padding writes the padding into your calendar as its own short **Busy**
 
 The service starts right away, starts again each time you sign in to your computer, and keeps working with the window closed.
 
+While the service runs, an icon in the Windows notification area or the macOS menu bar shows it. Click it to open settings. Right-click it for its status, Check now and Stop. A small dot on the icon means something needs attention, and the menu says what. Linux has no icon.
+
 | Download | Size | Needs |
 | --- | --- | --- |
 | `calendar-padding-<tag>-<rid>` | about 8 MB | Nothing else. |

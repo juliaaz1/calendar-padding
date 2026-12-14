@@ -40,7 +40,7 @@ The window uses `./settings.yaml` and `./data` in the folder it starts in, or th
 
 Run in the background keeps the service going without a terminal:
 
-- Windows: adds a value named `CalendarPadding` under `HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Run` with the command `"<path>\calendar-padding.exe" run --hidden`. The service starts in the background when you sign in. A terminal window may show for a moment. It starts in the program's folder and gets the environment variables saved for your Windows user. The Run entry can't hold variables, so if a variable the service needs (any `PAD_` variable, or one an extra calendar names) is set only in the terminal the window was opened from, turning the switch on is refused and names it. Save it for your user in the Environment Variables dialog or with `setx NAME "value"`.
+- Windows: adds a value named `CalendarPadding` under `HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Run` with the command `"<path>\calendar-padding.exe" run --hidden`. The service starts in the background when you sign in. A terminal window may show for a moment. It starts in the program's folder and gets the environment variables saved for your Windows user. The Run entry can't hold variables, so if a variable the service needs (any `PAD_` variable, or one an extra calendar names) is set only in the terminal the window was opened from, turning the switch on is refused and names it. Save it for your user in the Environment Variables dialog or with `setx NAME "value"`. The `--hidden` start keeps `--no-tray` when you add it to the Run value by hand.
 - macOS: writes a LaunchAgent named `io.github.juliaaz1.calendar-padding` to `~/Library/LaunchAgents` and loads it. The LaunchAgent holds the full paths of the settings file and data folder, and the variables the service needs (every `PAD_` variable and each variable an extra calendar names) as they are set for the window. Only your user can read it. launchd starts the service again when it ends with an error, at most once a minute.
 - Linux: writes the systemd user unit `~/.config/systemd/user/calendar-padding.service`, reloads systemd, enables the unit and starts it. It writes the same paths and variables to `~/.config/systemd/user/calendar-padding.env`, which only your user can read. The unit restarts the service a minute after it crashes or ends with exit code 2 (a data folder it can't use). It doesn't restart it after exit code 1, for example when another copy already runs. Settings problems don't end the service: it reports them and tries again at each poll.
 
@@ -57,6 +57,25 @@ Only one copy of the service runs for each data folder. A second `run` tries for
 Each `run` and `once` check writes `status.json` and appends to `calendar-padding.log` in the data folder. The window reads the status file to show whether the service is running. [Data and permissions](#data-and-permissions) says what they hold.
 
 Remove all blocks, under General, deletes every block the service created, like `remove-all`. If your calendar couldn't be read completely, it says some blocks may remain; select it again. It refuses while the service runs and offers to stop it first. While Run in the background is on, the blocks come back at the next check, so turn it off first to keep them off.
+
+### The tray icon
+
+While `run` is going, it shows an icon so you can see the service and reach it without a terminal.
+
+- Windows: the icon is in the notification area. It may sit under the arrow at the right of the taskbar. Drag it onto the taskbar to keep it in view.
+- macOS: the icon is in the menu bar. The program has no Dock icon.
+- Linux: there is no icon. The settings window shows the status.
+
+Click the icon to open settings. Right-click it for the menu:
+
+- The top line is the status, with the same words as the status line in the settings window, for example "Running. Last check 3 minutes ago."
+- Open settings opens the settings window. When a window is already open, it comes to the front.
+- Check now starts the next check without waiting for the poll interval. It doesn't interrupt a check that is running.
+- Stop ends the service with exit code 0. Run in the background stays on, so the service starts again at your next sign-in, and launchd doesn't restart it.
+
+A small dot on the icon means something needs attention: your saved settings are not in use, the last check failed, or a calendar needs you to sign in. The status line says which.
+
+The icon is left out, without an error, over SSH, in Docker, under Task Scheduler with "Run whether user is logged on or not", and when you start `run --no-tray`. If the icon can't be created, the service logs one warning and keeps running.
 
 ## Setup
 
@@ -148,7 +167,7 @@ Commands (type each one after the program name, for example `./calendar-padding 
 
 | Command | What it does |
 |---|---|
-| `run` | Reconciles every poll interval until stopped. |
+| `run [--no-tray]` | Reconciles every poll interval until stopped. Shows the [tray icon](#the-tray-icon) unless you add `--no-tray`. |
 | `once` | Reconciles one time. |
 | `dry-run` | Prints the changes a run would make and writes nothing. |
 | `sign-in <key> [--device-code]` | Signs in a calendar and saves the token. |
@@ -159,7 +178,7 @@ Exit codes:
 
 | Code | When |
 |---|---|
-| 0 | The command finished. `run` also returns 0 when stopped with Ctrl+C or SIGTERM. `sign-in` returns 0 for a CalDAV or ICS key, which needs no sign-in. No command or `--help` prints the usage and returns 0. |
+| 0 | The command finished. `run` also returns 0 when stopped with Ctrl+C or SIGTERM, or with Stop in the tray menu. `sign-in` returns 0 for a CalDAV or ICS key, which needs no sign-in. No command or `--help` prints the usage and returns 0. |
 | 1 | The command failed: an unknown command, an argument the command doesn't take (for example `once --dry-run`: use `dry-run` to see the changes without writing them), `run` when another copy already runs with the same data folder (after trying for about a second), `sign-in` without a key, `--device-code` for a Google calendar, a calendar that couldn't be read during `once` or `dry-run`, a work calendar that `remove-all` couldn't read completely, an expired sign-in, a missing environment variable during `sign-in`, `settings` on Linux without a desktop session, or any other error. `once`, `dry-run`, `remove-all` and `sign-in` also return 1 when stopped with Ctrl+C or SIGTERM before they finish. |
 | 2 | A settings problem found before the command starts: the settings file can't be read or has an error (except for `sign-in work`, which warns and carries on), or `sign-in` names a key that isn't in it. For `once`, `dry-run` and `remove-all`, also a missing or invalid environment variable or app ID: `PAD_MS_CLIENT_ID` (or `connection.microsoftClientId`), `PAD_ENCRYPTION_KEY` where the system can't protect sign-ins or `PAD_TOKEN_PROTECTION` is `key`, `PAD_TOKEN_PROTECTION`, the Google client variables, or a variable that an extra calendar names. Also a data folder that can't be created, locked or used; the message names the folder. `run` exits with code 2 only for the data folder. It doesn't exit for a settings problem: it reports it and tries again. |
 
