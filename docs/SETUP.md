@@ -62,7 +62,7 @@ Remove all blocks, under General, deletes every block the service created, like 
 
 While `run` is going, it shows an icon so you can see the service and reach it without a terminal.
 
-- Windows: the icon is in the notification area. It may sit under the arrow at the right of the taskbar. Drag it onto the taskbar to keep it in view.
+- Windows: the icon is in the notification area. Windows 11 hides new icons at first. To keep it next to the clock, open Settings > Personalization > Taskbar > Other system tray icons and turn on Calendar padding. With more than one display, the icon shows only on the main display's taskbar.
 - macOS: the icon is in the menu bar. The program has no Dock icon. The menu bar item is new in this preview and hasn't been tested on a Mac yet. If it gives you trouble, start `run --no-tray` and please open an issue.
 - Linux: there is no icon. The settings window shows the status.
 
