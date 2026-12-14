@@ -61,4 +61,58 @@ public sealed class PollWaitTests
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => wait.WaitAsync(TimeSpan.FromMinutes(1), cts.Token));
     }
+
+    private sealed class BlockingSlices
+    {
+        public int Started;
+        public CancellationToken LastToken;
+
+        public Task Delay(TimeSpan span, CancellationToken ct)
+        {
+            Started++;
+            LastToken = ct;
+            var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            ct.Register(() => gate.TrySetCanceled(ct));
+            return gate.Task;
+        }
+    }
+
+    [Fact]
+    public async Task Wait_CheckRequested_EndsTheWaitEarlyAndCancelsTheSlice()
+    {
+        var slices = new BlockingSlices();
+        var checkNow = new CheckNow();
+        var wait = new PollWait(() => DateTime.UtcNow, slices.Delay, checkNow);
+
+        var waiting = wait.WaitAsync(TimeSpan.FromMinutes(10), CancellationToken.None);
+        Assert.True(checkNow.Request());
+        await waiting.WaitAsync(TimeSpan.FromSeconds(5));
+
+        Assert.True(slices.LastToken.IsCancellationRequested);
+    }
+
+    [Fact]
+    public async Task Wait_RequestedBeforeTheWait_ReturnsAtOnce()
+    {
+        var slices = new BlockingSlices();
+        var checkNow = new CheckNow();
+        checkNow.Request();
+        var wait = new PollWait(() => DateTime.UtcNow, slices.Delay, checkNow);
+
+        await wait.WaitAsync(TimeSpan.FromMinutes(10), CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(5));
+
+        Assert.Equal(0, slices.Started);
+    }
+
+    [Fact]
+    public async Task Wait_CancelledWhileWoken_StillThrows()
+    {
+        var checkNow = new CheckNow();
+        checkNow.Request();
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+        var wait = new PollWait(() => DateTime.UtcNow, new BlockingSlices().Delay, checkNow);
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => wait.WaitAsync(TimeSpan.FromMinutes(1), cts.Token));
+    }
 }

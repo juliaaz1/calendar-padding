@@ -763,4 +763,89 @@ public sealed class ServiceLoopTests : IDisposable
         Assert.DoesNotContain("Dentist", reports[0]);
         Assert.Null(reports[1]);
     }
+
+    private sealed class SignalRunner(Func<CancellationToken, Task> run) : IServiceRunner
+    {
+        public async Task<RunResult> RunPollAsync(CancellationToken ct)
+        {
+            await run(ct);
+            return new RunResult(0, 0, 0, false, null);
+        }
+    }
+
+    private ServiceLoop CheckNowLoop(IServiceRunner runner, Func<TimeSpan, CancellationToken, Task> delay, CheckNow checkNow) =>
+        new((_, _) => runner, SettingsLoader.Load, _path, NullLogger.Instance, delay, checkNow: checkNow);
+
+    [Fact]
+    public async Task CheckNow_DuringTheWait_RunsTheNextCheckAtOnce()
+    {
+        WriteSettings(Yaml(30, 10));
+        var checkNow = new CheckNow();
+        var polls = 0;
+        var firstPoll = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var secondPoll = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var runner = new SignalRunner(_ =>
+        {
+            var tcs = ++polls == 1 ? firstPoll : secondPoll;
+            tcs.TrySetResult();
+            return Task.CompletedTask;
+        });
+        var wait = new PollWait(() => DateTime.UtcNow, (_, ct) =>
+        {
+            var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            ct.Register(() => gate.TrySetCanceled(ct));
+            return gate.Task;
+        }, checkNow);
+        using var cts = new CancellationTokenSource();
+        var loop = CheckNowLoop(runner, wait.WaitAsync, checkNow).RunAsync(cts.Token);
+
+        await firstPoll.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.True(await WaitUntilIdleAsync(checkNow) && checkNow.Request());
+        await secondPoll.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+        await cts.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => loop);
+    }
+
+    [Fact]
+    public async Task CheckNow_WhileACheckRuns_DoesNotCancelIt()
+    {
+        WriteSettings(Yaml(30, 10));
+        var checkNow = new CheckNow();
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var runnerToken = CancellationToken.None;
+        var runner = new SignalRunner(ct =>
+        {
+            runnerToken = ct;
+            started.SetResult();
+            return release.Task;
+        });
+        using var cts = new CancellationTokenSource();
+        var loop = CheckNowLoop(runner, (_, ct) => Task.Delay(Timeout.Infinite, ct), checkNow).RunAsync(cts.Token);
+
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        var accepted = checkNow.Request();
+        var cancelled = runnerToken.IsCancellationRequested;
+        var checking = checkNow.IsChecking;
+        release.SetResult();
+        var idle = await WaitUntilIdleAsync(checkNow);
+
+        Assert.False(accepted);
+        Assert.False(cancelled);
+        Assert.True(checking);
+        Assert.True(idle);
+        await cts.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => loop);
+    }
+
+    private static async Task<bool> WaitUntilIdleAsync(CheckNow checkNow)
+    {
+        var deadline = DateTime.UtcNow.AddSeconds(5);
+        while (checkNow.IsChecking && DateTime.UtcNow < deadline)
+        {
+            await Task.Delay(5);
+        }
+        return !checkNow.IsChecking;
+    }
 }

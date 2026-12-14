@@ -18,7 +18,8 @@ public sealed class ServiceLoop(
     ILogger logger,
     Func<TimeSpan, CancellationToken, Task> delay,
     Func<PaddingSettings, string, bool>? isSignedIn = null,
-    Action<string?>? reportSettings = null)
+    Action<string?>? reportSettings = null,
+    CheckNow? checkNow = null)
 {
     private readonly PollHistory _history = new();
     private IServiceRunner? _runner;
@@ -31,24 +32,45 @@ public sealed class ServiceLoop(
 
     public async Task RunAsync(CancellationToken ct)
     {
-        while (!TryStart())
+        while (!StartChecked())
         {
             await delay(TimeSpan.FromMinutes(_pollMinutes), ct);
         }
         reportSettings?.Invoke(null);
         while (!ct.IsCancellationRequested)
         {
-            Reload();
-            IncludeNewSignIns();
+            checkNow?.BeginCheck();
             try
             {
-                await _runner!.RunPollAsync(ct);
+                Reload();
+                IncludeNewSignIns();
+                try
+                {
+                    await _runner!.RunPollAsync(ct);
+                }
+                catch (Exception ex) when (!ct.IsCancellationRequested)
+                {
+                    logger.LogError(Constants.RunFailedMessage, ErrorText.Describe(ex));
+                }
             }
-            catch (Exception ex) when (!ct.IsCancellationRequested)
+            finally
             {
-                logger.LogError(Constants.RunFailedMessage, ErrorText.Describe(ex));
+                checkNow?.EndCheck();
             }
             await delay(TimeSpan.FromMinutes(_pollMinutes), ct);
+        }
+    }
+
+    private bool StartChecked()
+    {
+        checkNow?.BeginCheck();
+        try
+        {
+            return TryStart();
+        }
+        finally
+        {
+            checkNow?.EndCheck();
         }
     }
 
