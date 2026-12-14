@@ -62,7 +62,8 @@ public sealed class SettingsFileTests : IDisposable
         var done = false;
         var reads = 0;
         var badReads = new List<string>();
-        var reader = Task.Run(() =>
+        var firstRead = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var reader = Task.Factory.StartNew(() =>
         {
             while (!Volatile.Read(ref done))
             {
@@ -71,6 +72,7 @@ public sealed class SettingsFileTests : IDisposable
                     var text = File.ReadAllText(_path);
                     SettingsLoader.Load(_path, text);
                     reads++;
+                    firstRead.TrySetResult();
                 }
                 catch (SettingsException ex)
                 {
@@ -80,7 +82,8 @@ public sealed class SettingsFileTests : IDisposable
                 {
                 }
             }
-        });
+        }, TaskCreationOptions.LongRunning);
+        await firstRead.Task.WaitAsync(TimeSpan.FromSeconds(30));
 
         var saved = 0;
         for (var i = 0; i < 40; i++)
@@ -100,9 +103,9 @@ public sealed class SettingsFileTests : IDisposable
         Volatile.Write(ref done, true);
         await reader;
 
+        Assert.Empty(badReads);
         Assert.True(saved > 0);
         Assert.True(reads > 0);
-        Assert.Empty(badReads);
     }
 
     [Fact]
