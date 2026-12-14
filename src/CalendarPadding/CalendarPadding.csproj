@@ -30,6 +30,7 @@
     <InternalsVisibleTo Include="CalendarPadding.Tests" />
     <EmbeddedResource Include="Ui/**/*" />
     <EmbeddedResource Include="Assets/app.ico;Assets/app-warning.ico;Assets/app-256.png" />
+    <EmbeddedResource Include="Assets/menubar.png;Assets/menubar-warning.png" />
   </ItemGroup>
 
   <!-- Ical.Net builds its serializers by reflection the trimmer cannot follow, so it is kept whole. -->

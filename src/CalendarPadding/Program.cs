@@ -171,11 +171,9 @@ try
                 exePath!, Environment.CurrentDirectory, HiddenLaunch.Launch,
                 OperatingSystem.IsWindows() ? WindowsTrayIcon.AllowAnyForeground : () => { }).Open
             : null;
-        // Runs the cancellation callbacks on the thread pool, outside the tray's window procedure.
-        Action stop = () => _ = cts.CancelAsync();
         var controller = new TrayController(
             () => StatusFile.Read(dataDir), () => settingsStatus.Current, Environment.ProcessId, SystemClock.Instance, checkNow,
-            openSettings, stop, trayLogger);
+            openSettings, ServiceRun.StopAction(cts), trayLogger);
         var loop = new ServiceLoop(
             (s, history) =>
             {

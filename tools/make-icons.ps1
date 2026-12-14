@@ -1,4 +1,5 @@
 # Renders the svg pairs in assets with headless Edge and packs src/CalendarPadding/Assets/app.ico, app-256.png and app-warning.ico.
+# Also renders the menu bar template svgs to menubar.png and menubar-warning.png.
 param(
     [string]$Edge = 'C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe',
     [string]$Work = (Join-Path $env:TEMP 'calendar-padding-icons')
@@ -56,4 +57,7 @@ function New-Icon([string]$Svg, [string]$SmallSvg, [int[]]$Sizes, [string]$Ico) 
 $app = New-Icon 'app-icon.svg' 'app-icon-small.svg' @(16, 20, 24, 32, 40, 48, 64, 256) (Join-Path $out 'app.ico')
 [System.IO.File]::WriteAllBytes((Join-Path $out 'app-256.png'), $app[256])
 New-Icon 'app-icon-warning.svg' 'app-icon-small-warning.svg' @(16, 20, 24, 32, 40, 48, 64) (Join-Path $out 'app-warning.ico') | Out-Null
+$menubarSize = 36
+[System.IO.File]::WriteAllBytes((Join-Path $out 'menubar.png'), (Get-IconPng 'menubar-template.svg' $menubarSize 'menubar'))
+[System.IO.File]::WriteAllBytes((Join-Path $out 'menubar-warning.png'), (Get-IconPng 'menubar-template-warning.svg' $menubarSize 'menubar-warning'))
 Get-CimInstance Win32_Process -Filter "Name='msedge.exe'" | Where-Object { $_.CommandLine -like "*$edgeProfile*" } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }

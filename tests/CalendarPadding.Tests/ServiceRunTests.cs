@@ -54,6 +54,39 @@ public sealed class ServiceRunTests : IDisposable
     }
 
     [Fact]
+    public async Task Run_StopActionFromTheTray_DisposesTheIconOnAnotherThread()
+    {
+        var icon = new FakeTrayIcon();
+        var host = new IconTrayHost(_ => icon, _logger);
+        var controller = new TrayController(
+            () => null, () => null, 1, new FakeClock(Instant.FromUtc(2026, 12, 13, 12, 0)), _checkNow, null,
+            ServiceRun.StopAction(_stop), _logger);
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        // The loop ends inline on the thread that cancels ct.
+        var run = Task.Run(() => ServiceRun.RunAsync(host, controller, async ct =>
+        {
+            var cancelled = new TaskCompletionSource();
+            using var registration = ct.Register(() => cancelled.SetCanceled(ct));
+            started.SetResult();
+            await cancelled.Task;
+        }, _stop));
+        await started.Task;
+        var stopThreadId = 0;
+        var stopper = new Thread(() =>
+        {
+            stopThreadId = Environment.CurrentManagedThreadId;
+            controller.Run(TrayCommand.Stop);
+        });
+        stopper.Start();
+        stopper.Join();
+
+        Assert.Equal(Constants.ExitOk, await run);
+        Assert.True(icon.Disposed);
+        Assert.NotEqual(stopThreadId, icon.DisposeThreadId);
+    }
+
+    [Fact]
     public async Task Run_LoopThrows_Propagates()
     {
         var icon = new FakeTrayIcon();

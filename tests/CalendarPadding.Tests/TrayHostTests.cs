@@ -61,6 +61,24 @@ public sealed class TrayHostTests
     }
 
     [Fact]
+    public async Task NoTrayHost_ServiceEnds_ControllerIsDisposed()
+    {
+        var controller = Controller();
+        var ran = false;
+
+        await new NoTrayHost().RunAsync(controller, () =>
+        {
+            ran = true;
+            return Task.CompletedTask;
+        });
+        var icon = new FakeTrayIcon();
+        controller.Attach(icon);
+
+        Assert.True(ran);
+        Assert.Empty(icon.Updates);
+    }
+
+    [Fact]
     public void SettingsOpener_Open_AllowsForegroundThenStartsSettingsInTheGivenFolder()
     {
         var calls = new List<string>();
