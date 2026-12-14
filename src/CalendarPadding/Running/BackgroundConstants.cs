@@ -24,7 +24,8 @@ public static class BackgroundConstants
     public const string SettingsPidExtension = ".pid";
     public const string StopRequestNotTaken = "its tray icon couldn't be asked to stop";
     public const string StopRequestTimedOut = "it didn't stop within {0} ms of being asked";
-    public const string StopFallbackLog = "The running service was ended because {Reason}";
+    public const string StopFallbackLog = "Ending the running service because {Reason}";
+    public const string StopFailedLog = "The running service couldn't be ended: {Reason}";
     public const int StopWaitMilliseconds = 5000;
     public const int SigTerm = 15;
     public const string EntryNewLine = "\n";

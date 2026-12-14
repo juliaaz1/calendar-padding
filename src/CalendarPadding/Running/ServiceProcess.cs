@@ -99,6 +99,7 @@ public sealed class SystemProcessLookup : IProcessLookup
             }
             catch (Exception ex) when (ex is Win32Exception or DllNotFoundException or EntryPointNotFoundException)
             {
+                _logger.LogWarning(BackgroundConstants.StopFailedLog, ex.Message);
                 return false;
             }
         }
