@@ -1,4 +1,5 @@
 using CalendarPadding.Running;
+using CalendarPadding.Tray;
 
 namespace CalendarPadding;
 
@@ -15,7 +16,7 @@ public static class CommandLine
         var command = args[0];
         var flags = command switch
         {
-            Constants.CommandRun => [BackgroundConstants.HiddenFlag],
+            Constants.CommandRun => [BackgroundConstants.HiddenFlag, TrayConstants.NoTrayFlag],
             Constants.CommandSignIn => [Constants.DeviceCodeFlag],
             Constants.CommandRemoveAll => [Constants.DryRunFlag],
             Constants.CommandSettings => [Constants.SelfTestFlag],
@@ -38,6 +39,12 @@ public static class CommandLine
 
     // The calendar key given to sign-in, or null when none is.
     public static string? SignInKey(IReadOnlyList<string> args) => args.Count > 1 && !IsFlag(args[1]) ? args[1] : null;
+
+    // The arguments for the run started by run --hidden: run, and --no-tray when args have it.
+    public static string[] RelaunchArguments(IReadOnlyList<string> args) =>
+        args.Contains(TrayConstants.NoTrayFlag, StringComparer.Ordinal)
+            ? [Constants.CommandRun, TrayConstants.NoTrayFlag]
+            : [Constants.CommandRun];
 
     // The exit code of once or dry-run: failed when the run was skipped or a calendar could not be read.
     public static int RunExitCode(RunResult result) =>

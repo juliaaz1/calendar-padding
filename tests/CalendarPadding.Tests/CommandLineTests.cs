@@ -23,6 +23,8 @@ public sealed class CommandLineTests
     [InlineData("")]
     [InlineData("run")]
     [InlineData("run --hidden")]
+    [InlineData("run --no-tray")]
+    [InlineData("run --hidden --no-tray")]
     [InlineData("once")]
     [InlineData("dry-run")]
     [InlineData("sign-in")]
@@ -41,6 +43,7 @@ public sealed class CommandLineTests
     [Theory]
     [InlineData("once --dry-run", "Unknown argument '--dry-run' for once. To see the changes without writing them, run: dry-run")]
     [InlineData("once --hidden", "Unknown argument '--hidden' for once.")]
+    [InlineData("once --no-tray", "Unknown argument '--no-tray' for once.")]
     [InlineData("run --dry-run", "Unknown argument '--dry-run' for run.")]
     [InlineData("run --hidden extra", "Unknown argument 'extra' for run.")]
     [InlineData("dry-run --hidden", "Unknown argument '--hidden' for dry-run.")]
@@ -64,5 +67,13 @@ public sealed class CommandLineTests
     public void SignInKey_IsTheArgumentAfterTheCommand(string line, string? key)
     {
         Assert.Equal(key, CommandLine.SignInKey(Args(line)));
+    }
+
+    [Theory]
+    [InlineData("run --hidden --no-tray", "run --no-tray")]
+    [InlineData("run --hidden", "run")]
+    public void RelaunchArguments_KeepNoTray(string line, string expected)
+    {
+        Assert.Equal(Args(expected), CommandLine.RelaunchArguments(Args(line)));
     }
 }

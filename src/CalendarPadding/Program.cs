@@ -7,6 +7,8 @@ using CalendarPadding.Calendars.Graph;
 using CalendarPadding.Running;
 using CalendarPadding.Security;
 using CalendarPadding.Settings;
+using CalendarPadding.Tray;
+using CalendarPadding.Tray.Windows;
 using CalendarPadding.Window;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Console;
@@ -16,7 +18,7 @@ const string Help = """
     Usage: calendar-padding <command>
 
     Commands:
-      run                          Reconcile every poll interval until stopped.
+      run [--no-tray]              Reconcile every poll interval until stopped. --no-tray leaves out the tray icon.
       once                         Reconcile once.
       dry-run                      Print the changes a run would make and write nothing.
       sign-in <key> [--device-code]  Sign in a calendar account and cache the token.
@@ -62,7 +64,7 @@ if (command == Constants.CommandRun && args.Contains(BackgroundConstants.HiddenF
     && OwnExe.Name(exePath, AppContext.BaseDirectory) is not null)
 {
     Directory.SetCurrentDirectory(Path.GetDirectoryName(exePath)!);
-    HiddenLaunch.Start(exePath, [Constants.CommandRun]);
+    HiddenLaunch.Start(exePath, CommandLine.RelaunchArguments(args));
     return Constants.ExitOk;
 }
 if (command == Constants.CommandRun && args.Contains(BackgroundConstants.HiddenFlag) && !OperatingSystem.IsWindows())
@@ -162,6 +164,18 @@ try
             tokenStores,
             loggerFactory);
         var settingsStatus = new SettingsErrorStatus(dataDir, SystemClock.Instance, programLogger);
+        var checkNow = new CheckNow();
+        var trayLogger = loggerFactory.CreateLogger(TrayConstants.LogCategory);
+        Action? openSettings = OwnExe.Current() is not null
+            ? new SettingsOpener(
+                exePath!, Environment.CurrentDirectory, HiddenLaunch.Launch,
+                OperatingSystem.IsWindows() ? WindowsTrayIcon.AllowAnyForeground : () => { }).Open
+            : null;
+        // Runs the cancellation callbacks on the thread pool, outside the tray's window procedure.
+        Action stop = () => _ = cts.CancelAsync();
+        var controller = new TrayController(
+            () => StatusFile.Read(dataDir), () => settingsStatus.Current, Environment.ProcessId, SystemClock.Instance, checkNow,
+            openSettings, stop, trayLogger);
         var loop = new ServiceLoop(
             (s, history) =>
             {
@@ -171,10 +185,10 @@ try
                     built, dataDir, s.PollMinutes, SystemClock.Instance, programLogger, skipped, () => settingsStatus.Current);
             },
             SettingsLoader.Load, SettingsPath(), programLogger,
-            new PollWait(() => DateTime.UtcNow, (span, token) => Task.Delay(span, token)).WaitAsync, signInCheck.IsSignedIn,
-            settingsStatus.Report);
-        await loop.RunAsync(cts.Token);
-        return Constants.ExitOk;
+            new PollWait(() => DateTime.UtcNow, (span, token) => Task.Delay(span, token), checkNow).WaitAsync, signInCheck.IsSignedIn,
+            settingsStatus.Report, checkNow);
+        return await ServiceRun.RunAsync(
+            TrayHost.ForThisSystem(args.Contains(TrayConstants.NoTrayFlag), trayLogger), controller, loop.RunAsync, cts);
     }
 
     var settings = LoadSettings();
