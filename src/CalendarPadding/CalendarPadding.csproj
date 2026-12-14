@@ -12,6 +12,7 @@
     <AssemblyName>calendar-padding</AssemblyName>
     <InvariantGlobalization>true</InvariantGlobalization>
     <EnableTrimAnalyzer>true</EnableTrimAnalyzer>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
     <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
   </PropertyGroup>
@@ -28,7 +29,7 @@
   <ItemGroup>
     <InternalsVisibleTo Include="CalendarPadding.Tests" />
     <EmbeddedResource Include="Ui/**/*" />
-    <EmbeddedResource Include="Assets/app.ico;Assets/app-256.png" />
+    <EmbeddedResource Include="Assets/app.ico;Assets/app-warning.ico;Assets/app-256.png" />
   </ItemGroup>
 
   <!-- Ical.Net builds its serializers by reflection the trimmer cannot follow, so it is kept whole. -->
