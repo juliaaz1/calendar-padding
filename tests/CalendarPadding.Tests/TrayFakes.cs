@@ -8,13 +8,13 @@ internal sealed class FakeTrayIcon : ITrayIcon
 
     public bool Disposed { get; private set; }
 
-    public int DisposeThreadId { get; private set; }
+    public Thread? DisposeThread { get; private set; }
 
     public void Update(TrayView view) => Updates.Add(view);
 
     public void Dispose()
     {
         Disposed = true;
-        DisposeThreadId = Environment.CurrentManagedThreadId;
+        DisposeThread = Thread.CurrentThread;
     }
 }

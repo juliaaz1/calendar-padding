@@ -19,10 +19,12 @@ internal sealed unsafe class MacStatusItem : ITrayIcon
     // Guarded by _gate.
     private TrayView? _view;
     private bool _refreshPending;
+    private bool _closeMenu;
     private bool _disposed;
     private nint _target;
 
     // Used only on the main thread.
+    private nint _openMenu;
     private nint _statusItem;
     private nint _button;
     private nint _image;
@@ -73,22 +75,29 @@ internal sealed unsafe class MacStatusItem : ITrayIcon
                 return;
             }
             _view = view;
-            if (_refreshPending || _target == 0)
+            PostRefresh();
+        }
+    }
+
+    // Asks the main thread to close the menu when one is open, and keeps a menu from opening. Ignored after Dispose. Never
+    // throws.
+    public void CloseMenu()
+    {
+        try
+        {
+            lock (_gate)
             {
-                return;
+                if (_disposed)
+                {
+                    return;
+                }
+                _closeMenu = true;
+                PostRefresh();
             }
-            _refreshPending = true;
-            var pool = ObjC.objc_autoreleasePoolPush();
-            try
-            {
-                ObjC.objc_msgSend(
-                    _target, ObjC.Sel(TrayConstants.PerformOnMainThreadSelector), ObjC.Sel(TrayConstants.RefreshSelector), 0,
-                    TrayConstants.ObjCNo);
-            }
-            finally
-            {
-                ObjC.objc_autoreleasePoolPop(pool);
-            }
+        }
+        catch (Exception ex)
+        {
+            LogOnce(TrayConstants.CloseMenuLogKey, ex);
         }
     }
 
@@ -203,8 +212,14 @@ internal sealed unsafe class MacStatusItem : ITrayIcon
         return cls;
     }
 
-    private static void AddMethod(nint cls, string selector, nint implementation) =>
-        ObjC.class_addMethod(cls, ObjC.Sel(selector), implementation, TrayConstants.TargetMethodTypes);
+    // Adds the method to cls. Throws when the runtime refuses it.
+    private static void AddMethod(nint cls, string selector, nint implementation)
+    {
+        if (ObjC.class_addMethod(cls, ObjC.Sel(selector), implementation, TrayConstants.TargetMethodTypes) == 0)
+        {
+            throw new InvalidOperationException(TrayConstants.NoTargetMethodReason);
+        }
+    }
 
     private static nint Send(nint receiver, string selector) => ObjC.objc_msgSend(receiver, ObjC.Sel(selector));
 
@@ -228,8 +243,7 @@ internal sealed unsafe class MacStatusItem : ITrayIcon
         _warningImage = LoadImage(TrayConstants.MenubarWarningResource);
         if (_warningImage == 0)
         {
-            LogOnce(
-                TrayConstants.MenubarWarningResource, new InvalidOperationException(TrayConstants.MenubarImageNotLoadedReason));
+            LogOnce(TrayConstants.WarningImageLogKey, new InvalidOperationException(TrayConstants.MenubarImageNotLoadedReason));
         }
         var statusItem = ObjC.objc_msgSend(
             SystemStatusBar(), ObjC.Sel(TrayConstants.StatusItemWithLengthSelector), TrayConstants.VariableStatusItemLength);
@@ -304,6 +318,10 @@ internal sealed unsafe class MacStatusItem : ITrayIcon
         nint target;
         lock (_gate)
         {
+            if (_closeMenu)
+            {
+                return;
+            }
             target = _target;
         }
         var view = _handler.View();
@@ -327,12 +345,14 @@ internal sealed unsafe class MacStatusItem : ITrayIcon
             }
         }
         Send(_statusItem, TrayConstants.SetMenuSelector, menu);
+        _openMenu = menu;
         try
         {
             Send(_button, TrayConstants.PerformClickSelector, 0);
         }
         finally
         {
+            _openMenu = 0;
             Send(_statusItem, TrayConstants.SetMenuSelector, 0);
         }
     }
@@ -366,6 +386,7 @@ internal sealed unsafe class MacStatusItem : ITrayIcon
     private void OnRefresh()
     {
         TrayView? view;
+        bool closeMenu;
         lock (_gate)
         {
             _refreshPending = false;
@@ -374,6 +395,11 @@ internal sealed unsafe class MacStatusItem : ITrayIcon
                 return;
             }
             view = _view;
+            closeMenu = _closeMenu;
+        }
+        if (closeMenu && _openMenu != 0)
+        {
+            Send(_openMenu, TrayConstants.CancelTrackingSelector);
         }
         if (view is null || _button == 0)
         {
@@ -382,6 +408,33 @@ internal sealed unsafe class MacStatusItem : ITrayIcon
         var image = view.NeedsAttention && _warningImage != 0 ? _warningImage : _image;
         Send(_button, TrayConstants.SetImageSelector, image);
         Send(_button, TrayConstants.SetToolTipSelector, ObjC.String(view.Tooltip));
+    }
+
+    // Sends refresh: to the main thread unless one is pending. Called with _gate held. Clears the pending flag when the send
+    // throws.
+    private void PostRefresh()
+    {
+        if (_refreshPending || _target == 0)
+        {
+            return;
+        }
+        _refreshPending = true;
+        var pool = ObjC.objc_autoreleasePoolPush();
+        try
+        {
+            ObjC.objc_msgSend(
+                _target, ObjC.Sel(TrayConstants.PerformOnMainThreadSelector), ObjC.Sel(TrayConstants.RefreshSelector), 0,
+                TrayConstants.ObjCNo);
+        }
+        catch
+        {
+            _refreshPending = false;
+            throw;
+        }
+        finally
+        {
+            ObjC.objc_autoreleasePoolPop(pool);
+        }
     }
 
     // Removes the item from the menu bar and releases the objects this item retains.

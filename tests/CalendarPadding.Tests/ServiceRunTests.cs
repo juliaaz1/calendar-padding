@@ -72,18 +72,14 @@ public sealed class ServiceRunTests : IDisposable
             await cancelled.Task;
         }, _stop));
         await started.Task;
-        var stopThreadId = 0;
-        var stopper = new Thread(() =>
-        {
-            stopThreadId = Environment.CurrentManagedThreadId;
-            controller.Run(TrayCommand.Stop);
-        });
+        var stopper = new Thread(() => controller.Run(TrayCommand.Stop));
         stopper.Start();
         stopper.Join();
 
         Assert.Equal(Constants.ExitOk, await run);
         Assert.True(icon.Disposed);
-        Assert.NotEqual(stopThreadId, icon.DisposeThreadId);
+        Assert.NotNull(icon.DisposeThread);
+        Assert.NotSame(stopper, icon.DisposeThread);
     }
 
     [Fact]

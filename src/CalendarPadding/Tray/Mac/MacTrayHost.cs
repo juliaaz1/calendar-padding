@@ -28,6 +28,9 @@ internal sealed class MacTrayHost(ILogger logger) : ITrayHost
         {
             controller.Attach(item);
             work = Task.Run(service);
+            _ = work.ContinueWith(
+                _ => item.CloseMenu(), CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously,
+                TaskScheduler.Default);
             RunEvents(work);
         }
         finally

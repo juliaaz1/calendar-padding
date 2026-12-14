@@ -130,6 +130,7 @@ internal static class TrayConstants
     public const string RunLoopDefaultMode = "kCFRunLoopDefaultMode";
     public const string NotMainThreadReason = "the menu bar item needs the main thread";
     public const string NoTargetClassReason = "the menu bar target class couldn't be made";
+    public const string NoTargetMethodReason = "a menu bar target method couldn't be added";
     public const string NoStatusButtonReason = "the status item has no button";
     public const string MenubarImageNotLoadedReason = "the menu bar image couldn't be loaded";
     public const string MenubarFailedLog = "The menu bar item failed: {Reason}";
@@ -137,6 +138,8 @@ internal static class TrayConstants
     public const string MenuItemLogKey = "MenuItem";
     public const string RefreshLogKey = "Refresh";
     public const string DisposeLogKey = "Dispose";
+    public const string CloseMenuLogKey = "CloseMenu";
+    public const string WarningImageLogKey = "WarningImage";
     public const double MacLoopSliceSeconds = 0.25;
     public const double MenubarImagePoints = 18;
     public const double VariableStatusItemLength = -1;
@@ -204,4 +207,5 @@ internal static class TrayConstants
     public const string ClickedSelector = "clicked:";
     public const string MenuItemSelector = "menuItem:";
     public const string RefreshSelector = "refresh:";
+    public const string CancelTrackingSelector = "cancelTracking";
 }
