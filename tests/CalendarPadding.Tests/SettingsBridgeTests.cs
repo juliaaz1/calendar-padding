@@ -1035,7 +1035,7 @@ public sealed class SettingsBridgeTests : IDisposable
     private SettingsBridge BridgeWithRealLocks(string serviceDataFolder, string ownDataFolder)
     {
         var paths = Paths() with { DataFolder = ownDataFolder, ServiceDataFolder = serviceDataFolder };
-        var service = new ServiceControl(paths, new ServiceProcess(), new FakeBackgroundStart(), (_, _) =>
+        var service = new ServiceControl(paths, new ServiceProcess(Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance), new FakeBackgroundStart(), (_, _) =>
         {
             _launches++;
             return null;

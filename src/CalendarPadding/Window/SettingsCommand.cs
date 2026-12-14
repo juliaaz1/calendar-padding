@@ -26,6 +26,27 @@ internal static class SettingsCommand
         Directory.SetCurrentDirectory(WorkingFolder(openedByDoubleClick, Environment.CurrentDirectory, Environment.ProcessPath));
         var paths = BridgePaths.Resolve(
             getEnv, Environment.CurrentDirectory, Environment.ProcessPath, OperatingSystem.IsWindows() ? SavedEnvironment.Get : null);
+        IDisposable? windowLock = null;
+        if (!selfTest && (OperatingSystem.IsWindows() || OperatingSystem.IsMacOS()))
+        {
+            try
+            {
+                windowLock = SingleInstance.TryHoldSettingsWindow(paths.SettingsFile);
+                if (windowLock is null)
+                {
+                    if (OpenWindowHolder(paths.SettingsFile) is { } holder)
+                    {
+                        WindowFront.Bring(holder);
+                    }
+                    Console.WriteLine(WindowConstants.AlreadyOpen);
+                    return Constants.ExitOk;
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+            }
+        }
+        using var heldWindowLock = windowLock;
         var stores = new TokenStoreFactory(getEnv, loggerFactory.CreateLogger<TokenStoreFactory>());
         var nonce = BridgeNonce.Create();
         var bridge = new SettingsBridge(
@@ -35,7 +56,7 @@ internal static class SettingsCommand
                 new WindowSignIns(stores, getEnv, paths.SettingsFile, loggerFactory),
                 TimeSpan.FromMinutes(BridgeConstants.SignInTimeoutMinutes)),
             new ServiceControl(
-                paths, new ServiceProcess(), BackgroundStart.ForThisSystem(), (exe, args) => LaunchedProcess.From(HiddenLaunch.Launch(exe, args))),
+                paths, new ServiceProcess(loggerFactory.CreateLogger<SystemProcessLookup>()), BackgroundStart.ForThisSystem(), (exe, args) => LaunchedProcess.From(HiddenLaunch.Launch(exe, args))),
             new WorkCalendarBlocks(stores, getEnv, paths.SettingsFile, loggerFactory, SystemClock.Instance),
             new GoogleClientSecretStore(stores),
             getEnv,
@@ -53,6 +74,23 @@ internal static class SettingsCommand
             ConsoleWindow.ShowError(text);
         }
         return exitCode;
+    }
+
+    // The process ID of the open settings window for settingsFile, read again while its holder is still recording it.
+    private static int? OpenWindowHolder(string settingsFile)
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            if (SingleInstance.SettingsWindowHolder(settingsFile) is { } holder)
+            {
+                return holder;
+            }
+            if (attempt >= BackgroundConstants.ServiceLockAttempts)
+            {
+                return null;
+            }
+            Thread.Sleep(BackgroundConstants.ServiceLockRetryMilliseconds);
+        }
     }
 
     // The folder relative settings and data paths start from: the program's folder when opened by a double-click and

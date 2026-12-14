@@ -59,4 +59,10 @@ public static class WindowConstants
     public const string IconMissing = "The window icon is not in this program: ";
     public const string IconNotDeleted = "The window icon folder could not be deleted: ";
     public const string IconNotWritten = "The window icon could not be written, so the window uses the default icon: ";
+    public const string AlreadyOpen = "The settings window is already open.";
+    public const int SwRestore = 9;
+    public const long ActivateAllWindows = 1;
+    public const string NSRunningApplicationClass = "NSRunningApplication";
+    public const string RunningApplicationSelector = "runningApplicationWithProcessIdentifier:";
+    public const string ActivateWithOptionsSelector = "activateWithOptions:";
 }

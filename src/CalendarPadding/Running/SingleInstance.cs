@@ -24,10 +24,34 @@ public static class SingleInstance
     {
         var fullDir = Path.GetFullPath(dataDir);
         PrivateFiles.CreateFolder(fullDir);
+        return Acquire(
+            MutexName(fullDir),
+            Path.Combine(fullDir, BackgroundConstants.LockFileName),
+            recordHolder ? Path.Combine(fullDir, BackgroundConstants.PidFileName) : null);
+    }
+
+    // Holds the settings window lock for settingsFile, or returns null when another process holds it.
+    internal static IDisposable? TryHoldSettingsWindow(string settingsFile)
+    {
+        var key = SettingsKey(settingsFile);
+        return Acquire(
+            BackgroundConstants.SettingsMutexNamePrefix + key,
+            SettingsWindowFile(key, BackgroundConstants.SettingsLockExtension),
+            SettingsWindowFile(key, BackgroundConstants.SettingsPidExtension));
+    }
+
+    // The process ID recorded by the holder of the settings window lock for settingsFile, or null when none is recorded.
+    internal static int? SettingsWindowHolder(string settingsFile) =>
+        ReadProcessId(SettingsWindowFile(SettingsKey(settingsFile), BackgroundConstants.SettingsPidExtension));
+
+    // Takes the named mutex on Windows, else the lock file, and writes this process ID to pidPath when one is given.
+    // Returns null when another process holds the lock.
+    internal static IDisposable? Acquire(string mutexName, string lockPath, string? pidPath)
+    {
         IDisposable? lockHandle;
         if (OperatingSystem.IsWindows())
         {
-            var mutex = new Mutex(true, MutexName(fullDir), out var created);
+            var mutex = new Mutex(true, mutexName, out var created);
             if (!created)
             {
                 mutex.Dispose();
@@ -39,19 +63,17 @@ public static class SingleInstance
         {
             try
             {
-                lockHandle = new FileStream(
-                    Path.Combine(fullDir, BackgroundConstants.LockFileName), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+                lockHandle = new FileStream(lockPath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
             }
             catch (IOException)
             {
                 return null;
             }
         }
-        if (!recordHolder)
+        if (pidPath is null)
         {
             return lockHandle;
         }
-        var pidPath = Path.Combine(fullDir, BackgroundConstants.PidFileName);
         try
         {
             File.WriteAllText(pidPath, Environment.ProcessId.ToString(System.Globalization.CultureInfo.InvariantCulture));
@@ -92,11 +114,25 @@ public static class SingleInstance
         }
     }
 
-    public static int? HolderProcessId(string dataDir)
+    public static int? HolderProcessId(string dataDir) =>
+        ReadProcessId(Path.Combine(Path.GetFullPath(dataDir), BackgroundConstants.PidFileName));
+
+    // The first characters of the SHA-256 hash of the full path, upper-cased except on Linux.
+    internal static string SettingsKey(string settingsFile)
+    {
+        var fullPath = Path.GetFullPath(settingsFile);
+        var normalized = OperatingSystem.IsLinux() ? fullPath : fullPath.ToUpperInvariant();
+        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(normalized)))[..BackgroundConstants.MutexHashChars];
+    }
+
+    private static string SettingsWindowFile(string key, string extension) =>
+        Path.Combine(Path.GetTempPath(), BackgroundConstants.SettingsFilePrefix + key + extension);
+
+    private static int? ReadProcessId(string pidPath)
     {
         try
         {
-            var text = File.ReadAllText(Path.Combine(Path.GetFullPath(dataDir), BackgroundConstants.PidFileName));
+            var text = File.ReadAllText(pidPath);
             return int.TryParse(text.Trim(), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var id) ? id : null;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)

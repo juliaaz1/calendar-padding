@@ -18,6 +18,13 @@ public static class BackgroundConstants
     public const int MutexHashChars = 16;
     public const string LockFileName = "run.lock";
     public const string PidFileName = "run.pid";
+    public const string SettingsMutexNamePrefix = @"Local\calendar-padding-settings-";
+    public const string SettingsFilePrefix = "calendar-padding-settings-";
+    public const string SettingsLockExtension = ".lock";
+    public const string SettingsPidExtension = ".pid";
+    public const string StopRequestNotTaken = "its tray icon couldn't be asked to stop";
+    public const string StopRequestTimedOut = "it didn't stop within {0} ms of being asked";
+    public const string StopFallbackLog = "The running service was ended because {Reason}";
     public const int StopWaitMilliseconds = 5000;
     public const int SigTerm = 15;
     public const string EntryNewLine = "\n";

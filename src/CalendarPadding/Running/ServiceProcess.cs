@@ -1,6 +1,10 @@
 using System.ComponentModel;
 using System.Diagnostics;
+using System.Globalization;
 using System.Runtime.InteropServices;
+using CalendarPadding.Tray.Windows;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace CalendarPadding.Running;
 
@@ -16,15 +20,26 @@ public sealed class SystemProcessLookup : IProcessLookup
 {
     private readonly Func<int, int, int> _sendSignal;
     private readonly bool _useSignal;
+    private readonly Func<int, bool> _askToStop;
+    private readonly ILogger _logger;
+    private int _fallbackLogged;
 
-    public SystemProcessLookup() : this(SendSignal, !OperatingSystem.IsWindows())
+    public SystemProcessLookup(ILogger logger) : this(SendSignal, !OperatingSystem.IsWindows(), AskTrayToStop, logger)
     {
     }
 
     internal SystemProcessLookup(Func<int, int, int> sendSignal, bool useSignal)
+        : this(sendSignal, useSignal, _ => false, NullLogger.Instance)
+    {
+    }
+
+    // askToStop asks the process to stop on its own and returns true when the request was taken.
+    internal SystemProcessLookup(Func<int, int, int> sendSignal, bool useSignal, Func<int, bool> askToStop, ILogger logger)
     {
         _sendSignal = sendSignal;
         _useSignal = useSignal;
+        _askToStop = askToStop;
+        _logger = logger;
     }
 
     public string? NameOf(int processId)
@@ -57,6 +72,19 @@ public sealed class SystemProcessLookup : IProcessLookup
             {
                 if (!_useSignal)
                 {
+                    if (_askToStop(processId))
+                    {
+                        if (process.WaitForExit(BackgroundConstants.StopWaitMilliseconds))
+                        {
+                            return true;
+                        }
+                        LogFallbackOnce(string.Format(
+                            CultureInfo.InvariantCulture, BackgroundConstants.StopRequestTimedOut, BackgroundConstants.StopWaitMilliseconds));
+                    }
+                    else
+                    {
+                        LogFallbackOnce(BackgroundConstants.StopRequestNotTaken);
+                    }
                     process.Kill();
                 }
                 else if (_sendSignal(processId, BackgroundConstants.SigTerm) != 0)
@@ -76,6 +104,16 @@ public sealed class SystemProcessLookup : IProcessLookup
         }
     }
 
+    private static bool AskTrayToStop(int processId) => OperatingSystem.IsWindows() && WindowsTrayIcon.AskToStop(processId);
+
+    private void LogFallbackOnce(string reason)
+    {
+        if (Interlocked.Exchange(ref _fallbackLogged, 1) == 0)
+        {
+            _logger.LogInformation(BackgroundConstants.StopFallbackLog, reason);
+        }
+    }
+
     [DllImport("libc", EntryPoint = "kill")]
     private static extern int SendSignal(int processId, int signal);
 }
@@ -85,7 +123,7 @@ public sealed class ServiceProcess(IProcessLookup processes, IInstanceState inst
 {
     private readonly string _serviceName = serviceName ?? OwnExe.Current() ?? BackgroundConstants.ServiceProcessName;
 
-    public ServiceProcess() : this(new SystemProcessLookup(), new SystemInstanceState())
+    public ServiceProcess(ILogger logger) : this(new SystemProcessLookup(logger), new SystemInstanceState())
     {
     }
 
