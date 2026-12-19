@@ -63,8 +63,8 @@
     <PackageReference Include="Ical.Net" Version="5.2.4" />
     <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="11.0.1" />
     <PackageReference Include="Microsoft.Extensions.Logging.Console" Version="11.0.1" />
-    <PackageReference Include="Microsoft.Identity.Client" Version="4.93.0" />
-    <PackageReference Include="Microsoft.Identity.Client.Extensions.Msal" Version="4.93.0" />
+    <PackageReference Include="Microsoft.Identity.Client" Version="4.94.0" />
+    <PackageReference Include="Microsoft.Identity.Client.Extensions.Msal" Version="4.94.0" />
     <PackageReference Include="NodaTime" Version="3.3.7" />
     <PackageReference Include="Photino.NET" Version="4.0.16" />
     <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="11.0.1" />
